@@ -4,7 +4,7 @@ export type AgencyStatus = 'pending' | 'active' | 'suspended';
 export interface Agency { id: string; name: string; licenseNo: string; city: string; phone: string; status: AgencyStatus; discountPct: number; walletBalance: number; createdAt: string; bookings?: number }
 export interface Session { user: User | null; agency: Agency | null }
 
-export interface Airport { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; nameEn: string }
+export interface Airport { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; nameEn: string; lat: number; lon: number; tz: number }
 export interface HotelCity { id: string; en: string; ar: string; countryEn: string; countryAr: string }
 
 export type Cabin = 'economy' | 'premium' | 'business';
@@ -38,6 +38,50 @@ export interface Booking {
   passengers: Passenger[]; contact: { email: string; phone: string }; payment: string; createdAt: string;
 }
 export interface WalletTx { id: string; agencyId: string; type: 'topup' | 'booking' | 'refund' | 'adjustment'; amount: number; note: string; by: string; createdAt: string }
+
+export interface ServiceItem {
+  id: string;
+  titleEn?: string; titleAr?: string;
+  countryEn?: string; countryAr?: string;
+  nameEn?: string; nameAr?: string;
+  regionEn?: string; regionAr?: string;
+  typeEn?: string; typeAr?: string;
+  price?: number; priceFrom?: number;
+  days?: number;
+  includesEn?: string[]; includesAr?: string[];
+  featuresEn?: string[]; featuresAr?: string[];
+  coverage?: number; perEn?: string; perAr?: string;
+  gb?: number;
+}
+
+export interface Room {
+  id: string;
+  nameEn: string;
+  nameAr: string;
+  bedsEn: string;
+  bedsAr: string;
+  sleeps: number;
+  breakfast: boolean;
+  refundable: boolean;
+  nightly: number;
+}
+
+export interface Hotel {
+  id: string;
+  cityId: string;
+  nameEn: string;
+  nameAr: string;
+  stars: number;
+  areaEn: string;
+  areaAr: string;
+  rating: number;
+  reviews: number;
+  nightly: number;
+  amenities: Amenity[];
+  hue: number;
+  images: string[];
+  rooms: Room[];
+}
 
 export type Draft =
   | { kind: 'flight'; query: FlightQuery; offer: FlightOffer }

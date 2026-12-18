@@ -36,16 +36,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // Mock request router - maps API paths to mockApi methods
-async function mockRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const method = init?.method ?? 'GET';
+async function mockRequest<T>(path: string, _init?: RequestInit): Promise<T> {
+  const method = _init?.method ?? 'GET';
   const url = new URL(path, 'http://local');
   const params = url.searchParams;
   const endpoint = url.pathname;
 
   // Handle POST bodies
-  let body: Record<string, unknown> = {};
-  if (init?.body && typeof init.body === 'string') {
-    try { body = JSON.parse(init.body); } catch {}
+  if (_init?.body && typeof _init.body === 'string') {
+    try { JSON.parse(_init.body); } catch {}
   }
 
   // Route to appropriate mock function
@@ -62,12 +61,12 @@ async function mockRequest<T>(path: string, init?: RequestInit): Promise<T> {
     const type = endpoint.split('/')[2];
     return mockApi.getServices(type) as Promise<T>;
   }
-  if (endpoint === '/auth/login' && method === 'POST') return mockApi.login(body.email as string, body.password as string) as Promise<T>;
-  if (endpoint === '/auth/register' && method === 'POST') return mockApi.register(body) as Promise<T>;
-  if (endpoint === '/auth/logout' && method === 'POST') return mockApi.logout() as Promise<T>;
-  if (endpoint === '/auth/me') return mockApi.me() as Promise<T>;
-  if (endpoint === '/bookings' && method === 'POST') return mockApi.createBooking(body) as Promise<T>;
-  if (endpoint.startsWith('/bookings/') && method === 'GET') return mockApi.getBooking(endpoint.split('/')[2]) as Promise<T>;
+  if (endpoint === '/auth/login' && method === 'POST') throw new ApiError('Not available in demo mode', 401, 'DEMO_MODE');
+  if (endpoint === '/auth/register' && method === 'POST') throw new ApiError('Not available in demo mode', 401, 'DEMO_MODE');
+  if (endpoint === '/auth/logout' && method === 'POST') return Promise.resolve({ ok: true } as T);
+  if (endpoint === '/auth/me') return Promise.resolve({ user: null, agency: null } as T);
+  if (endpoint === '/bookings' && method === 'POST') throw new ApiError('Not available in demo mode', 401, 'DEMO_MODE');
+  if (endpoint.startsWith('/bookings/') && method === 'GET') throw new ApiError('Not available in demo mode', 401, 'DEMO_MODE');
 
   // Default: return empty array for unknown GET, throw for mutations
   if (method === 'GET') return [] as T;
