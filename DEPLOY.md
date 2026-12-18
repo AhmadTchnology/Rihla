@@ -1,6 +1,18 @@
 # Rihla - Netlify Deployment Guide
 
-## Quick Deploy (Client Only)
+## Deployment Modes
+
+| Mode | Backend Required | VITE_API_URL | Use Case |
+|------|-----------------|--------------|----------|
+| **Mock Data (Default)** | ❌ No | *unset/empty* | Demos, prototypes, static hosting |
+| **External API** | ✅ Yes (Railway/Render/Fly.io) | `https://api.yourdomain.com/api` | Production with real backend |
+| **Netlify Functions** | ⚠️ Limited | `/.netlify/functions/api` | Full-stack on Netlify (10s timeout) |
+
+---
+
+## Quick Deploy: Mock Data Mode (No Backend Needed)
+
+**This is the default!** Just deploy to Netlify without setting `VITE_API_URL`.
 
 ### Option 1: Netlify Dashboard (Recommended)
 1. Push this repo to GitHub
@@ -10,8 +22,7 @@
    - **Base directory**: `client`
    - **Build command**: `npm run build`
    - **Publish directory**: `client/dist`
-5. Add environment variables in Site Configuration > Environment Variables:
-   - `VITE_API_URL` = Your API URL (e.g., `https://api.yourdomain.com/api`)
+5. **Do NOT set `VITE_API_URL`** (leave it unset)
 6. Deploy!
 
 ### Option 2: Netlify CLI
@@ -29,9 +40,25 @@ npm run build:netlify
 netlify deploy --prod --dir=client/dist
 ```
 
+### What works in Mock Data Mode:
+- ✅ Flight search (with realistic pricing, airlines, routes)
+- ✅ Hotel search (with filters, sorting, details)
+- ✅ Home page (destinations, featured hotels)
+- ✅ Services pages (groups, visa, insurance, eSIM)
+- ✅ Multi-language (Arabic/English), currency (USD/IQD)
+- ✅ Responsive UI, dark mode ready
+
+### What shows "Not available in demo mode":
+- 🔒 User authentication (login/register)
+- 🔒 Booking creation & payment
+- 🔒 Agency/admin dashboards
+- 🔒 Wallet, team management
+
+---
+
 ## Full-Stack Deployment Options
 
-### Option A: Client on Netlify + API on Railway/Render/Fly.io (Recommended)
+### Option A: Client on Netlify + API on Railway/Render/Fly.io (Recommended for Production)
 
 1. **Deploy API** to Railway, Render, or Fly.io:
    - These platforms support long-running Node.js servers
@@ -39,7 +66,7 @@ netlify deploy --prod --dir=client/dist
    - Run `npm run db:migrate` after deployment
 
 2. **Deploy Client** to Netlify:
-   - Set `VITE_API_URL` to your deployed API URL
+   - Set `VITE_API_URL` to your deployed API URL (e.g., `https://api.yourdomain.com/api`)
 
 ### Option B: Full-Stack on Netlify (Netlify Functions)
 
@@ -53,7 +80,7 @@ To enable:
 1. Uncomment `[functions]` section in `netlify.toml`
 2. Install dependencies: `npm install -w server`
 3. The API will be available at `/.netlify/functions/api/*`
-4. Update client to use `/.netlify/functions/api` as API base URL
+4. Set `VITE_API_URL=/.netlify/functions/api` in Netlify env vars
 
 ## Environment Variables
 
