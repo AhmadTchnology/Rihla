@@ -1,0 +1,19 @@
+.checkout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1.5rem; padding-block: 1.5rem 1rem; align-items: start; }
+.co-main { display: grid; gap: 1rem; }
+.co-main h1 { font-size: 1.6rem; }
+.co-side { position: sticky; top: calc(var(--nav-h) + 1rem); overflow: hidden; }
+.sum-leg { display: flex; flex-direction: column; padding-bottom: .7rem; border-bottom: 1px dashed var(--line); }
+.sum-leg:last-of-type { border-bottom: 0; }
+.sum-total { padding: 1rem 1.25rem; background: #fbfcfc; border-top: 1px solid var(--line); display: grid; gap: .35rem; }
+.pax-form { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: 0; }
+.pax-form legend { padding-inline: .4rem; font-weight: 600; font-size: .92rem; }
+.pay-list { display: grid; gap: .5rem; }
+.pay-list label { display: flex; align-items: center; gap: .75rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.pay-list label[data-on='true'] { border-color: var(--teal); background: var(--teal-soft); }
+.pay-list input { accent-color: var(--teal); width: 18px; height: 18px; }
+.pay-list svg { color: var(--teal); flex: none; }
+.field input[aria-invalid='true'] { border-color: var(--danger); }
+.receipt-head { text-align: center; display: grid; justify-items: center; gap: .35rem; }
+.ref { font-size: 1.6rem; letter-spacing: .08em; }
+@media (max-width: 900px) { .checkout { grid-template-columns: 1fr; } .co-side { position: static; order: -1; } }
+@media print { .nav, .footer, .btn { display: none !important; } .page { padding-top: 0; } }

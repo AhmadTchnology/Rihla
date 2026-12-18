@@ -1,0 +1,22 @@
+.page-head { background: var(--teal-deep); color: #fff; padding-block: 2.5rem; }
+.page-head h1 { font-size: 2rem; }
+.page-head p { color: #cfe1e8; margin-top: .4rem; max-width: 60ch; }
+.prose { max-width: 720px; padding-block: 2rem; display: grid; gap: 1rem; }
+.contact-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 1.25rem; padding-block: 2rem; }
+.faq > button { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 1.25rem; border: 0; background: transparent; font-weight: 600; text-align: start; }
+.faq > button svg { transition: transform .2s; }
+.faq > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+.faq p { padding: 0 1.25rem 1.1rem; }
+.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+.svc-card { gap: .5rem; }
+.checks { display: grid; gap: .3rem; font-size: .93rem; }
+.checks li { display: flex; gap: .5rem; align-items: center; }
+.checks svg { color: var(--ok); flex: none; }
+.auth-page { background: var(--bg); }
+.auth-grid { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 340px); gap: 1.5rem; justify-content: center; padding-block: 2.5rem; align-items: start; }
+.auth-card { display: grid; gap: 1rem; }
+.auth-card h1 { font-size: 1.6rem; }
+.demo-box { display: grid; gap: .5rem; }
+.demo-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; text-align: start; }
+.demo-row:hover { border-color: var(--teal); }
+@media (max-width: 860px) { .auth-grid, .contact-grid { grid-template-columns: 1fr; } }
