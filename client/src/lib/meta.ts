@@ -5,8 +5,8 @@ import type { Airport, HotelCity } from './types';
 let airportsP: Promise<Airport[]> | undefined;
 let citiesP: Promise<HotelCity[]> | undefined;
 
-export const loadAirports = () => (airportsP ??= api.get<Airport[]>('/meta/airports'));
-export const loadHotelCities = () => (citiesP ??= api.get<HotelCity[]>('/meta/hotel-cities'));
+export const loadAirports = () => (airportsP ??= api.get<Airport[]>('/meta/airports').then((d) => d ?? []));
+export const loadHotelCities = () => (citiesP ??= api.get<HotelCity[]>('/meta/hotel-cities').then((d) => d ?? []));
 
 export function useAirports() {
   const [a, setA] = useState<Airport[]>([]);

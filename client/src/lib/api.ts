@@ -12,6 +12,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(data?.error ?? 'Request failed', res.status, data?.code);
+  // Prevent null from being returned for array endpoints (e.g., /meta/*)
+  // This avoids "Cannot read properties of null (reading 'map')" errors
+  if (data === null) return [] as T;
   return data as T;
 }
 
