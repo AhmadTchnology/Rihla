@@ -5,7 +5,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { ZodError } from 'zod';
 import { config } from './config';
-import { seedUsers } from './db/users';
+import { ensureBootstrapAdmin } from './db/users';
 import { HttpError, loadViewer } from './lib/auth';
 import { auth } from './routes/auth';
 import { search } from './routes/search';
@@ -14,7 +14,7 @@ import { agency } from './routes/agency';
 import { admin } from './routes/admin';
 
 async function main() {
-  await seedUsers();
+  await ensureBootstrapAdmin();
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet({ contentSecurityPolicy: false }));

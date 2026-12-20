@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { pool, seedUsers } from './users';
+import { pool, ensureBootstrapAdmin } from './users';
 
 async function main() {
   if (!pool) {
@@ -8,8 +8,8 @@ async function main() {
     process.exit(1);
   }
   await pool.query(readFileSync(join(__dirname, 'schema.sql'), 'utf8'));
-  await seedUsers();
-  console.log('Schema applied and demo users seeded.');
+  await ensureBootstrapAdmin();
+  console.log('Schema applied.');
   await pool.end();
 }
 

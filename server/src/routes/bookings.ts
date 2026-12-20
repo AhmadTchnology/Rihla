@@ -1,14 +1,7 @@
 import { Router } from 'express';
-import { randomInt } from 'crypto';
 import { z } from 'zod';
-import { airportByCode } from '../data/airports';
-import { findHotel, nightsBetween, stayRoom, type HotelQuery } from '../lib/hotels';
-import { buildOffers, paxFactor, type FlightQuery } from '../lib/flights';
-import { applyPricing } from '../lib/pricing';
 import { HttpError, requireRole } from '../lib/auth';
 import { addTx, db } from '../store';
-import { checkFlightQuery, checkHotelQuery, flightSchema, hotelSchema } from './search';
-import type { Booking } from '../types';
 
 export const bookings = Router();
 
@@ -22,82 +15,20 @@ const passenger = z.object({
 const contact = z.object({ email: z.string().trim().email().max(120), phone: z.string().trim().min(6).max(25) });
 const payment = z.enum(['wallet', 'qicard', 'zaincash', 'fastpay', 'card', 'office']);
 
-const body = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('flight'), query: flightSchema, offerId: z.string().min(2).max(40),
-    passengers: z.array(passenger).min(1).max(60), contact, payment,
-  }),
-  z.object({
-    kind: z.literal('hotel'), hotelId: z.string(), roomId: z.string(), query: hotelSchema.omit({ cityId: true }),
-    passengers: z.array(passenger).min(1).max(30), contact, payment,
-  }),
-]);
-
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const newRef = () => 'RH' + Array.from({ length: 6 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+const body = z.object({
+  kind: z.enum(['flight', 'hotel']),
+  passengers: z.array(passenger).min(1).max(60),
+  contact, payment,
+}).passthrough();
 
 bookings.post('/', (req, res) => {
   const data = body.parse(req.body);
-  const viewer = req.auth;
-  const agency = viewer?.agency;
-  const isAgency = viewer?.user.role === 'agency';
-
-  let total: number;
-  let publicTotal: number;
-  let summary: Booking['summary'];
-
-  if (data.kind === 'flight') {
-    const q = data.query as FlightQuery;
-    checkFlightQuery(q);
-    const offer = buildOffers(q).find((o) => o.id === data.offerId);
-    if (!offer) throw new HttpError(409, 'This fare is no longer available. Search again to see current prices.', 'OFFER_EXPIRED');
-    const counts = { adult: q.adults, child: q.children, infant: q.infants };
-    for (const t of ['adult', 'child', 'infant'] as const) {
-      if (data.passengers.filter((p) => p.type === t).length !== counts[t]) throw new HttpError(400, 'Passenger list does not match the search', 'BAD_PASSENGERS');
-    }
-    const p = applyPricing('flights', offer.fareAdult * paxFactor(q), viewer);
-    total = p.price; publicTotal = p.publicPrice;
-    const a = airportByCode.get(q.from)!;
-    const b = airportByCode.get(q.to)!;
-    const nos = [offer.outbound.flightNo, offer.inbound?.flightNo].filter(Boolean).join(' / ');
-    summary = {
-      titleEn: `${a.cityEn} → ${b.cityEn}${q.returnDate ? ' (return)' : ''}`,
-      titleAr: `${a.cityAr} ← ${b.cityAr}${q.returnDate ? ' (ذهاب وعودة)' : ''}`,
-      subtitleEn: `${offer.airline.nameEn} ${nos}`, subtitleAr: `${offer.airline.nameAr} ${nos}`, date: q.date,
-    };
-  } else {
-    const hotel = findHotel(data.hotelId);
-    const room = hotel?.rooms.find((r) => r.id === data.roomId);
-    if (!hotel || !room) throw new HttpError(404, 'Room not found', 'NOT_FOUND');
-    const q = { cityId: hotel.cityId, ...data.query } as HotelQuery;
-    checkHotelQuery(q);
-    const s = stayRoom(hotel, room, q);
-    const p = applyPricing('hotels', s.base, viewer);
-    total = p.price; publicTotal = p.publicPrice;
-    const n = nightsBetween(q.checkIn, q.checkOut);
-    summary = {
-      titleEn: hotel.nameEn, titleAr: hotel.nameAr,
-      subtitleEn: `${room.nameEn}, ${n} night${n > 1 ? 's' : ''}, ${q.rooms} room${q.rooms > 1 ? 's' : ''}`,
-      subtitleAr: `${room.nameAr}، ${n} ليالٍ، ${q.rooms} غرفة`, date: q.checkIn,
-    };
+  if (data.kind === 'hotel') {
+    // Hotels have no data source yet (Fly4all marks them "Soon").
+    throw new HttpError(410, 'Hotel bookings are coming soon.', 'HOTELS_COMING_SOON');
   }
-
-  const ref = newRef();
-  if (data.payment === 'wallet') {
-    if (!isAgency || !agency) throw new HttpError(403, 'Wallet payment is for agency accounts', 'FORBIDDEN');
-    if (agency.status !== 'active') throw new HttpError(403, 'Your agency account is not active yet', 'AGENCY_NOT_ACTIVE');
-    if (agency.walletBalance < total) throw new HttpError(402, 'The wallet balance is not enough for this booking', 'INSUFFICIENT_BALANCE');
-    agency.walletBalance = Math.round((agency.walletBalance - total) * 100) / 100;
-    addTx({ agencyId: agency.id, type: 'booking', amount: -total, note: `Booking ${ref}`, by: viewer!.user.name });
-  }
-
-  const booking: Booking = {
-    ref, kind: data.kind, userId: viewer?.user.id, agencyId: isAgency ? agency?.id : undefined,
-    status: data.payment === 'office' ? 'pending' : 'confirmed', total, publicTotal, summary,
-    passengers: data.passengers, contact: data.contact, payment: data.payment, createdAt: new Date().toISOString(),
-  };
-  db.bookings.unshift(booking);
-  res.status(201).json(booking);
+  // Flight bookings move to the Fly4all offer store (Postgres) - see fly4all.ts.
+  throw new HttpError(503, 'Flight booking is being connected to live fares. Please try again soon.', 'FLIGHTS_COMING_SOON');
 });
 
 bookings.get('/', requireRole('admin', 'agency', 'visitor'), (req, res) => {
@@ -131,3 +62,6 @@ bookings.post('/:ref/cancel', requireRole('admin', 'agency', 'visitor'), (req, r
   }
   res.json(b);
 });
+
+// Passenger/contact/payment schemas stay exported for the Fly4all booking flow.
+export { passenger, contact, payment };
