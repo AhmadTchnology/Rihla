@@ -1,193 +1,217 @@
-import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { extractOffers } from './extract';
 import type { CapturedJson, Fly4allOffer, SearchParams } from './types';
 
 export const BASE_URL = process.env.FLY4ALL_BASE_URL ?? 'https://fly4all.com';
-const DEBUG_DIR = path.resolve(process.cwd(), process.env.FLY4ALL_DEBUG_DIR ?? 'server/debug/fly4all');
+const TOURSCOPE_API = process.env.FLY4ALL_API_BASE ?? 'https://api.tourscope.site/public/v1';
+
+function resolveDebugDir(): string {
+  const env = process.env.FLY4ALL_DEBUG_DIR;
+  if (env) return path.resolve(env);
+  // Default to <server>/debug/fly4all regardless of cwd.
+  // src/scrapers/fly4all -> server/src; dist/scrapers/fly4all -> server/dist.
+  const serverRoot = path.resolve(__dirname, '..', '..', '..');
+  return path.join(serverRoot, 'debug', 'fly4all');
+}
+const DEBUG_DIR = resolveDebugDir();
 
 export interface ScrapeOptions {
-  /** Show the browser window (use while tuning selectors). */
+  /** Kept for CLI compatibility; browser is no longer required for the API flow. */
   headed?: boolean;
-  /** Log every XHR/fetch call + screenshot + HTML so you can find the real search endpoint. */
+  /** Save raw API payloads to server/debug/fly4all for tuning. */
   discover?: boolean;
-  /** Extra wait after the search for late responses. */
+  /** Max time to wait for search results to complete. */
   settleMs?: number;
 }
 
-/**
- * The part most likely to need tuning. Each list is tried in order; the first
- * visible match wins. Run with --headed --discover and adjust to the real DOM.
- */
-export const SELECTORS = {
-  from: ['[data-testid*="from" i]', 'input[placeholder*="from" i]', '[aria-label*="from" i]', 'text="From"'],
-  to: ['[data-testid*="to" i]', 'input[placeholder*="to" i]', '[aria-label*="to" i]', 'text="To"'],
-  departure: ['[data-testid*="depart" i]', 'input[placeholder*="depart" i]', '[aria-label*="depart" i]', 'text="Departure"'],
-};
-
-async function firstVisible(page: Page, candidates: string[], perCandidateMs = 1500): Promise<Locator> {
-  for (const c of candidates) {
-    const loc = page.locator(c).first();
-    try {
-      await loc.waitFor({ state: 'visible', timeout: perCandidateMs });
-      return loc;
-    } catch {
-      /* try next */
-    }
-  }
-  throw new Error(`No selector matched: ${candidates.join('  |  ')}`);
+interface TourscopeSearchResponse {
+  success?: boolean;
+  payload?: { searchId?: string; status?: string };
+  message?: string;
+  code?: string;
 }
 
-async function clickIfVisible(loc: Locator): Promise<boolean> {
-  if (await loc.isVisible().catch(() => false)) {
-    await loc.click().catch(() => undefined);
-    return true;
-  }
-  return false;
+interface TourscopeResultsResponse {
+  success?: boolean;
+  payload?: {
+    searchId?: string;
+    isComplete?: boolean;
+    totalFlights?: number;
+    flights?: TourscopeFlight[];
+  };
+  message?: string;
 }
 
-async function dismissBanners(page: Page): Promise<void> {
-  await clickIfVisible(page.getByRole('button', { name: /^(accept( all)?|agree|got it|ok|allow all)$/i }).first());
+interface TourscopeFlight {
+  id?: string;
+  pricing?: {
+    currency?: { code?: string; symbol?: string };
+    totalPrice?: number;
+    adult?: { total?: number; count?: number };
+  };
+  legs?: Array<{
+    origin?: { code?: string; name?: string; city?: string };
+    destination?: { code?: string; name?: string; city?: string };
+    departure?: string;
+    arrival?: string;
+    duration?: number;
+    stops?: number;
+    airline?: { code?: string; name?: string; logos?: { circle?: string; square?: string; horizontal?: string } };
+    segments?: Array<{ flightNumber?: string; airline?: { name?: string; code?: string } }>;
+  }>;
 }
 
-async function openFlightsTab(page: Page): Promise<void> {
-  const tab = page.getByRole('tab', { name: /^flights$/i }).first();
-  if (!(await clickIfVisible(tab))) await clickIfVisible(page.getByRole('button', { name: /^flights$/i }).first());
-}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function setOneWay(page: Page): Promise<void> {
-  await clickIfVisible(page.getByText(/^one way$/i).first());
-}
-
-async function pickAirport(page: Page, which: 'from' | 'to', code: string): Promise<void> {
-  const trigger = await firstVisible(page, SELECTORS[which]);
-  await trigger.click();
-  await page.keyboard.type(code, { delay: 90 }); // works whether the field is an input or opens a popover
-  const re = new RegExp(`\\b${code}\\b`, 'i');
-  const option = page.getByRole('option').filter({ hasText: re }).first();
-  try {
-    await option.waitFor({ state: 'visible', timeout: 6000 });
-    await option.click();
-  } catch {
-    const fallback = page.locator('[role="listbox"] *, ul li, [class*="option" i]').filter({ hasText: re }).first();
-    await fallback.click({ timeout: 4000 });
-  }
-}
-
-async function pickDate(page: Page, iso: string): Promise<void> {
-  const [y, m, d] = iso.split('-').map(Number);
-  const monthName = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
-
-  const trigger = await firstVisible(page, SELECTORS.departure);
-  await trigger.click();
-
-  const heading = page.getByText(new RegExp(`${monthName}\\s+${y}`, 'i')).first();
-  for (let i = 0; i < 14; i++) {
-    if (await heading.isVisible().catch(() => false)) break;
-    await page.getByRole('button', { name: /next/i }).first().click();
-    await page.waitForTimeout(250);
-  }
-
-  const byAttr = page.locator(`[data-day="${iso}"], [data-date="${iso}"], [aria-label*="${monthName} ${d}," i], [aria-label*="${monthName} ${d}th" i], [aria-label*="${monthName} ${d}st" i], [aria-label*="${monthName} ${d}nd" i], [aria-label*="${monthName} ${d}rd" i]`).first();
-  if (await byAttr.isVisible().catch(() => false)) await byAttr.click();
-  else await page.getByRole('gridcell', { name: String(d), exact: true }).first().click({ timeout: 4000 });
-
-  await clickIfVisible(page.getByRole('button', { name: /^(done|apply|confirm|ok)$/i }).first());
-}
-
-interface NetworkLog {
-  method: string;
-  url: string;
-  status: number;
-  contentType: string;
-  postData: string | null;
-  bodyPreview: string | null;
-}
-
-async function writeDebug(page: Page, tag: string, network: NetworkLog[], captured: CapturedJson[]): Promise<void> {
+async function writeDebug(tag: string, data: unknown): Promise<void> {
   try {
     await mkdir(DEBUG_DIR, { recursive: true });
-    await page.screenshot({ path: path.join(DEBUG_DIR, `${tag}.png`), fullPage: true }).catch(() => undefined);
-    await writeFile(path.join(DEBUG_DIR, `${tag}.html`), await page.content().catch(() => ''));
-    await writeFile(path.join(DEBUG_DIR, `${tag}.network.json`), JSON.stringify(network, null, 2));
-    await writeFile(path.join(DEBUG_DIR, `${tag}.captured.json`), JSON.stringify(captured, null, 2));
+    await writeFile(path.join(DEBUG_DIR, `${tag}.json`), JSON.stringify(data, null, 2));
   } catch {
-    /* debugging must never break the scrape */
+    /* debug must never break the scrape */
   }
 }
 
-export async function searchFlights(browser: Browser, params: SearchParams, opts: ScrapeOptions = {}): Promise<Fly4allOffer[]> {
-  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1366, height: 900 } });
-  const page = await context.newPage();
-  const captured: CapturedJson[] = [];
-  const network: NetworkLog[] = [];
-  const pending: Promise<void>[] = [];
-  let recording = false;
-  const tag = `${params.from}-${params.to}-${params.date}`;
+function deepLink(p: SearchParams): string {
+  const q = new URLSearchParams({
+    origin: p.from,
+    destination: p.to,
+    departureDate: p.date,
+    adult: '1',
+    child: '0',
+    infant: '0',
+    cabinClass: 'economy',
+    tripType: 'oneWay',
+  });
+  // The site currently renders search on the home route; keep a stable link.
+  return `${BASE_URL}/?${q.toString()}`;
+}
 
-  page.on('response', (res) => {
-    pending.push(
-      (async () => {
-        try {
-          const req = res.request();
-          const type = req.resourceType();
-          if (type !== 'xhr' && type !== 'fetch') return;
-          const contentType = res.headers()['content-type'] ?? '';
-          const body: unknown = contentType.includes('json') ? await res.json().catch(() => null) : null;
-          if (recording && body !== null && res.ok()) captured.push({ url: res.url(), status: res.status(), body });
-          if (opts.discover) {
-            network.push({
-              method: req.method(),
-              url: res.url(),
-              status: res.status(),
-              contentType,
-              postData: req.postData()?.slice(0, 2000) ?? null,
-              bodyPreview: body ? JSON.stringify(body).slice(0, 2000) : null,
-            });
-          }
-        } catch {
-          /* page closed mid-flight */
-        }
-      })(),
-    );
+function mapFlight(f: TourscopeFlight, p: SearchParams): Fly4allOffer | null {
+  const leg = f.legs?.[0];
+  if (!leg) return null;
+  const from = leg.origin?.code || p.from;
+  const to = leg.destination?.code || p.to;
+  const price = Number(f.pricing?.totalPrice ?? f.pricing?.adult?.total);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const flightNumbers = (leg.segments ?? [])
+    .map((s) => s.flightNumber)
+    .filter((v): v is string => typeof v === 'string' && v.length > 0);
+  const airline = leg.airline?.name || leg.segments?.[0]?.airline?.name || null;
+  const airlineLogo = leg.airline?.logos?.circle || leg.airline?.logos?.square || leg.airline?.logos?.horizontal || null;
+  const id = String(f.id || [from, to, p.date, ...flightNumbers, price].join('|'));
+  return {
+    id,
+    airline,
+    airlineLogo,
+    flightNumbers,
+    from,
+    to,
+    departAt: leg.departure || null,
+    arriveAt: leg.arrival || null,
+    durationMinutes: typeof leg.duration === 'number' ? leg.duration : null,
+    stops: typeof leg.stops === 'number' ? leg.stops : null,
+    price,
+    currency: f.pricing?.currency?.code || 'USD',
+    deepLink: deepLink(p),
+  };
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'accept': 'application/json',
+      'content-type': 'application/json',
+      'origin': BASE_URL,
+      'referer': `${BASE_URL}/`,
+      'user-agent': 'RihlaBot/1.0 (+contact: admin; fly4all route cache)',
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await res.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* keep null */ }
+  if (!res.ok) {
+    const msg = data?.message || data?.code || text.slice(0, 200) || `HTTP ${res.status}`;
+    throw new Error(`fly4all search request failed (${res.status}): ${msg}`);
+  }
+  return data as T;
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      'accept': 'application/json',
+      'origin': BASE_URL,
+      'referer': `${BASE_URL}/`,
+      'user-agent': 'RihlaBot/1.0 (+contact: admin; fly4all route cache)',
+    },
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await res.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* keep null */ }
+  if (!res.ok) {
+    const msg = data?.message || data?.code || text.slice(0, 200) || `HTTP ${res.status}`;
+    throw new Error(`fly4all results request failed (${res.status}): ${msg}`);
+  }
+  return data as T;
+}
+
+/**
+ * Scrape one route/date via Fly4all's public tourscope API (the same contract
+ * the website uses). Polite: single request sequence, bounded polling, no
+ * parallelism (callers queue via enqueue()).
+ */
+export async function searchFlights(_browser: unknown, params: SearchParams, opts: ScrapeOptions = {}): Promise<Fly4allOffer[]> {
+  const tag = `${params.from}-${params.to}-${params.date}`;
+  const started = Date.now();
+  const timeoutMs = Math.max(15_000, opts.settleMs ?? 90_000);
+
+  const create = await postJson<TourscopeSearchResponse>(`${TOURSCOPE_API}/flights/search`, {
+    adults: 1,
+    children: 0,
+    infant: 0,
+    cabin: 'Economy',
+    tripType: 'oneWay',
+    legs: [{ origin: params.from, destination: params.to, date: params.date }],
   });
 
-  try {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
-    await dismissBanners(page);
-    await openFlightsTab(page);
-    await setOneWay(page);
-    await pickAirport(page, 'from', params.from);
-    await pickAirport(page, 'to', params.to);
-    await pickDate(page, params.date);
-
-    recording = true; // only keep responses triggered by the search itself
-    await page.getByRole('button', { name: /^search$/i }).first().click();
-    await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => undefined);
-    await page.waitForTimeout(opts.settleMs ?? 6000);
-    await Promise.allSettled(pending);
-
-    const offers = extractOffers(captured, params, page.url());
-    if (opts.discover || offers.length === 0) await writeDebug(page, tag, network, captured);
-    return offers;
-  } catch (err) {
-    await Promise.allSettled(pending);
-    await writeDebug(page, `${tag}.error`, network, captured);
-    throw err;
-  } finally {
-    await context.close();
+  const searchId = create?.payload?.searchId;
+  if (!searchId) {
+    if (opts.discover) await writeDebug(`${tag}.create`, create);
+    throw new Error(`fly4all search did not return a searchId: ${create?.message || 'unknown response'}`);
   }
+
+  let last: TourscopeResultsResponse | null = null;
+  while (Date.now() - started < timeoutMs) {
+    last = await getJson<TourscopeResultsResponse>(`${TOURSCOPE_API}/flights/search/${encodeURIComponent(searchId)}/results`);
+    if (last?.payload?.isComplete) break;
+    await sleep(3000); // polite poll interval
+  }
+
+  if (opts.discover) await writeDebug(`${tag}.results`, { searchId, result: last });
+
+  const flights = last?.payload?.flights ?? [];
+  const offers = flights.map((f) => mapFlight(f, params)).filter((o): o is Fly4allOffer => !!o);
+
+  // Fallback to generic extractor if shape ever changes (keeps old behavior available).
+  if (!offers.length && flights.length) {
+    const captured: CapturedJson[] = [{ url: `${TOURSCOPE_API}/flights/search/${searchId}/results`, status: 200, body: last as unknown }];
+    const extracted = extractOffers(captured, params, deepLink(params));
+    if (opts.discover) await writeDebug(`${tag}.extracted`, extracted);
+    return extracted;
+  }
+
+  return offers;
 }
 
-export async function withBrowser<T>(fn: (browser: Browser) => Promise<T>, opts: { headed?: boolean } = {}): Promise<T> {
-  const browser = await chromium.launch({ headless: !opts.headed });
-  try {
-    return await fn(browser);
-  } finally {
-    await browser.close();
-  }
+/** Back-compat wrapper (no browser needed for the API flow). */
+export async function withBrowser<T>(fn: (browser: unknown) => Promise<T>, _opts: { headed?: boolean } = {}): Promise<T> {
+  return fn(null);
 }
 
 export function scrapeFlights(params: SearchParams, opts: ScrapeOptions = {}): Promise<Fly4allOffer[]> {
