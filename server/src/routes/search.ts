@@ -9,13 +9,34 @@ export const search = Router();
 search.get('/meta/airports', (_req, res) => res.json(airports));
 
 /**
- * Home page content. Flight destinations get wired to the cached Fly4all offers
- * in routes/fly4all.ts (STEP 7); hotels have no data source yet (marked "Soon"
- * on Fly4all), so the client shows a coming-soon state.
+ * Home page content. Flight destinations come from cached Fly4all offers
+ * (markup applied at read time, no base price). Hotels have no data source yet
+ * (marked "Soon" on Fly4all), so the client shows a coming-soon state.
  */
-search.get('/content/home', (_req, res) => {
+search.get('/content/home', async (_req, res) => {
   const d = new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10);
-  res.json({ destinations: [], hotels: [], date: d, hotelsSoon: true });
+  let destinations: Array<{ code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; from: number | null }> = [];
+  try {
+    const { cheapestByDestination } = await import('../scrapers/fly4all/cache.js');
+    const { getFlightsMarkupPercent } = await import('../db/settings.js');
+    const raw = await cheapestByDestination('BGW', d);
+    const markupPct = await getFlightsMarkupPercent();
+    destinations = raw.map((r: { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; from: number | null }) => {
+      const a = airports.find((x) => x.code === r.code);
+      const final = r.from == null ? null : Math.round(r.from * (1 + markupPct / 100) * 100) / 100;
+      return {
+        code: r.code,
+        cityEn: a?.cityEn || r.code,
+        cityAr: a?.cityAr || r.code,
+        countryEn: a?.countryEn || '',
+        countryAr: a?.countryAr || '',
+        from: final, // marked-up price (never base)
+      };
+    });
+  } catch {
+    destinations = [];
+  }
+  res.json({ destinations, hotels: [], date: d, hotelsSoon: true });
 });
 
 /** Service pages (groups / visa / insurance / eSIM) have no data source yet. */

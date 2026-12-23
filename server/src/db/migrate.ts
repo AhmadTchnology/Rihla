@@ -21,7 +21,7 @@ export async function runMigrations(): Promise<void> {
   )`);
 
   // Base schema (idempotent CREATE TABLE IF NOT EXISTS statements).
-  await pool.query(readFileSync(join(__dirname, 'schema.sql'), 'utf8'));
+  await pool.query(readFileSync(resolveSchemaPath(), 'utf8'));
 
   const migrationsDir = resolveMigrationsDir();
   const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
@@ -40,6 +40,19 @@ export async function runMigrations(): Promise<void> {
     }
   }
   await ensureBootstrapAdmin();
+}
+
+function resolveSchemaPath(): string {
+  const candidates = [
+    join(__dirname, 'schema.sql'),
+    join(__dirname, '..', 'db', 'schema.sql'),
+    join(process.cwd(), 'src', 'db', 'schema.sql'),
+    join(process.cwd(), 'server', 'src', 'db', 'schema.sql'),
+  ];
+  for (const p of candidates) {
+    try { readFileSync(p); return p; } catch { /* try next */ }
+  }
+  throw new Error(`schema.sql not found (tried ${candidates.join(', ')})`);
 }
 
 function resolveMigrationsDir(): string {

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Plane, Wallet, Landmark, CreditCard, Smartphone, Building2, Lock } from 'lucide-react';
-import { api } from '../lib/api';
 import { useI18n, time, dur } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { loadDraft, saveReceipt } from '../lib/draft';
+import { bookFly4allOffer } from '../lib/fly4all';
 import type { Booking, Passenger } from '../lib/types';
 import { useAirports } from '../lib/meta';
 
@@ -60,8 +60,43 @@ export default function Checkout() {
     setBusy(true); setError('');
     try {
       const passengers = pax.map((p) => ({ ...p, dob: p.dob || undefined, passport: p.passport || undefined }));
-      const body = { kind: 'flight', query: draft.query, offerId: draft.offer.id, passengers, contact, payment: pay };
-      const b = await api.post<Booking>('/bookings', body);
+      // Real Fly4all booking (server recomputes price from DB + current markup).
+      const result = await bookFly4allOffer({
+        offerId: draft.offer.id,
+        passengers: passengers.map((p) => ({
+          title: 'MR',
+          firstName: p.firstName.trim(),
+          lastName: p.lastName.trim(),
+          dob: p.dob || '',
+          passport: p.passport || '',
+          nationality: '',
+        })),
+        contact: {
+          name: passengers[0] ? `${passengers[0].firstName} ${passengers[0].lastName}`.trim() : (user?.name || contact.email),
+          email: contact.email.trim(),
+          phone: contact.phone.trim(),
+        },
+        payment: pay,
+      });
+      const b: Booking = {
+        ref: result.booking.reference,
+        kind: 'flight',
+        status: (result.booking.status as Booking['status']) || 'confirmed',
+        createdAt: result.booking.createdAt,
+        userId: user?.id,
+        total: result.booking.finalPrice,
+        publicTotal: result.booking.finalPrice,
+        summary: {
+          titleEn: `${draft.offer.outbound.from} → ${draft.offer.outbound.to} · ${draft.offer.airline.nameEn}`,
+          titleAr: `${draft.offer.outbound.from} → ${draft.offer.outbound.to} · ${draft.offer.airline.nameAr}`,
+          subtitleEn: `${draft.offer.outbound.flightNo}${draft.offer.inbound ? ` / ${draft.offer.inbound.flightNo}` : ''}`,
+          subtitleAr: `${draft.offer.outbound.flightNo}${draft.offer.inbound ? ` / ${draft.offer.inbound.flightNo}` : ''}`,
+          date: draft.query.date,
+        },
+        passengers,
+        contact: { email: contact.email.trim(), phone: contact.phone.trim() },
+        payment: pay,
+      };
       saveReceipt(b);
       sessionStorage.removeItem('rihla.draft');
       nav(`/booking/${b.ref}`, { replace: true });

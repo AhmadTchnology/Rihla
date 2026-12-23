@@ -27,7 +27,7 @@ export function Footer() {
         </div>
         <div className="footer-bottom">
           <span>© {new Date().getFullYear()} {tr('رحلة. جميع الحقوق محفوظة.', 'Rihla. All rights reserved.')}</span>
-          <span>{tr('هذه نسخة تجريبية ببيانات وهمية.', 'This is a template with mock data.')}</span>
+          <span>{tr('رحلة — حجوزات طيران وفنادق من العراق.', 'Rihla — flights and hotels from Iraq.')}</span>
         </div>
       </div>
     </footer>

@@ -7,7 +7,7 @@ export function hash(str: string): number {
   return h >>> 0;
 }
 
-/** Deterministic PRNG so the same search always returns the same mock results. */
+/** Deterministic PRNG (kept for any deterministic sampling needs). */
 export function rng(seed: string): () => number {
   let a = hash(seed);
   return () => {

@@ -197,10 +197,66 @@ function CreateAgency({ onClose, onDone, err, toast }: { onClose: () => void; on
   );
 }
 
+type Fly4allBooking = {
+  reference: string; status: 'confirmed' | 'ticketed' | 'cancelled'; offer_id: string;
+  base_price: number; markup_percent: number; final_price: number; currency: string;
+  contact_name: string; contact_email: string; contact_phone: string;
+  passengers: Array<{ firstName: string; lastName: string }>; offer_snapshot: any;
+  admin_email_sent_at: string | null; created_at: string;
+};
+
 export function AdminBookings() {
-  const { tr } = useI18n();
-  const { data } = useAsync(() => api.get<Booking[]>('/admin/bookings'), []);
-  return (<><PageTitle title={tr('كل الحجوزات', 'All bookings')} /><section className="panel"><BookingsTable rows={data ?? []} showAgency /></section></>);
+  const { tr, money, date, err } = useI18n();
+  const { toast } = useToast();
+  const { data, reload } = useAsync(() => api.get<{ bookings: Fly4allBooking[] }>('/fly4all/bookings').then((r: any) => r?.bookings ?? r), []);
+  const rows = (data as Fly4allBooking[] | null) ?? [];
+  const setStatus = async (ref: string, status: Fly4allBooking['status']) => {
+    try {
+      await api.patch(`/fly4all/bookings/${encodeURIComponent(ref)}/status`, { status });
+      toast(tr('تم تحديث الحالة', 'Status updated'));
+      reload();
+    } catch (e) { toast(err(e), true); }
+  };
+  const badge = (s: string) => s === 'ticketed' ? 'badge-ok' : s === 'cancelled' ? 'badge-danger' : 'badge-warn';
+  return (
+    <>
+      <PageTitle title={tr('حجوزات الطيران (Fly4all)', 'Flight bookings (Fly4all)')} />
+      <section className="panel">
+        {!rows.length ? <div className="empty"><h3>{tr('لا توجد حجوزات بعد', 'No bookings yet')}</h3></div> : (
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr>
+              <th>{tr('المرجع', 'Reference')}</th><th>{tr('الرحلة', 'Flight')}</th><th>{tr('العميل', 'Customer')}</th>
+              <th>{tr('السعر الأساسي', 'Base')}</th><th>{tr('الزيادة %', 'Markup %')}</th><th>{tr('النهائي', 'Final')}</th>
+              <th>{tr('إشعار الأدمن', 'Admin email')}</th><th>{tr('الحالة', 'Status')}</th><th>{tr('إجراء', 'Action')}</th>
+            </tr></thead>
+            <tbody>{rows.map((b) => {
+              const o = b.offer_snapshot || {};
+              const pax = Array.isArray(b.passengers) ? b.passengers : [];
+              return (
+                <tr key={b.reference}>
+                  <td className="ltr"><b>{b.reference}</b><div className="muted small">{date(String(b.created_at).slice(0, 10))}</div></td>
+                  <td><b>{o.from} → {o.to}</b><div className="muted small">{o.airline || ''} {(o.flightNumbers||[]).join(', ')} · {(o.departAt||'').slice(0,16).replace('T',' ')}</div></td>
+                  <td><div>{b.contact_name}</div><div className="muted small ltr">{b.contact_phone}</div><div className="muted small ltr">{b.contact_email}</div><div className="muted small">{pax.map((p)=>`${p.firstName||''} ${p.lastName||''}`.trim()).filter(Boolean).join(', ')}</div></td>
+                  <td className="num">{money(Number(b.base_price))}</td>
+                  <td className="num">{Number(b.markup_percent)}%</td>
+                  <td className="num"><b>{money(Number(b.final_price))}</b></td>
+                  <td className="small">{b.admin_email_sent_at ? tr('تم الإرسال', 'Sent') : tr('لم يُرسل', 'Not sent')}</td>
+                  <td><span className={`badge ${badge(b.status)}`}>{b.status}</span></td>
+                  <td>
+                    <div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
+                      {b.status !== 'ticketed' && <button className="btn btn-primary btn-sm" onClick={() => setStatus(b.reference, 'ticketed')}>{tr('تم الإصدار', 'Ticketed')}</button>}
+                      {b.status !== 'cancelled' && <button className="btn btn-outline btn-sm" onClick={() => setStatus(b.reference, 'cancelled')}>{tr('إلغاء', 'Cancel')}</button>}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}</tbody>
+          </table></div>
+        )}
+      </section>
+      <p className="muted small" style={{ marginTop: '.75rem' }}>{tr('هذه الحجوزات تُحجز يدوياً على Fly4all. البريد للإدارة يحتوي السعر الأساسي ونسبة الزيادة والسعر النهائي.', 'These are booked manually on Fly4all. Admin email includes base price, markup %, and final price.')}</p>
+    </>
+  );
 }
 
 export function AdminUsers() {

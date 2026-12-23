@@ -4,10 +4,11 @@
   "version": "0.1.0",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'),p=require('path'); const cp=(s,d)=>{fs.mkdirSync(p.dirname(d),{recursive:true});fs.copyFileSync(s,d);}; cp('src/db/schema.sql','dist/db/schema.sql'); const md='migrations'; if(fs.existsSync(md)){fs.mkdirSync('dist/migrations',{recursive:true}); for(const f of fs.readdirSync(md)) if(f.endsWith('.sql')) cp(p.join(md,f),p.join('dist/migrations',f)); } console.log('copied sql assets');\"",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "tsx src/db/migrate.ts",
+    "scrape:fly4all": "tsx scripts/scrape-fly4all.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

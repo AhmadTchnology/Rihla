@@ -1,0 +1,50 @@
+# n8n workflow: Rihla booking -> email
+
+This workflow receives a booking payload from the Rihla server (POST webhook) and sends:
+- an **admin** email: ¡°manual booking required¡± (includes base price, markup %, final price, passenger/contact/flight details)
+- a **customer** email: booking confirmation
+
+The server sends ready-to-use `htmlAdmin` / `htmlCustomer` and subjects, so the workflow is simple.
+
+## 1) Import
+1. In n8n: **Workflows -> Import from File** (or paste JSON) and import `n8n/rihla-booking-webhook.workflow.json`.
+2. Open the **Send Admin Email** and **Send Customer Email** nodes and select your SMTP/email credential.
+3. (Optional but recommended) In the **Webhook** node set ¡°Respond¡± = immediately (already set) and configure Header Auth:
+   - Header Name: `x-rihla-secret`
+   - Header Value: the same value you put in `N8N_WEBHOOK_SECRET` on the server
+   If you don¡¯t want auth, remove the header check and leave `N8N_WEBHOOK_SECRET` empty.
+4. Activate the workflow and copy the **Production Webhook URL**.
+
+## 2) Server .env
+Set on the Rihla server (see `server/.env.example`):
+```env
+N8N_BOOKING_WEBHOOK_URL=https://YOUR-N8N/webhook/rihla-booking
+N8N_WEBHOOK_SECRET=optional-shared-secret
+ADMIN_NOTIFY_EMAIL=ops@yourdomain.com
+```
+
+## 3) Payload the server sends (reference)
+```json
+{
+  "type": "fly4all.booking.created",
+  "reference": "RHL-XXXXXX",
+  "status": "confirmed",
+  "createdAt": "...",
+  "offer": { "from":"BGW","to":"IST","departAt":"...","airline":"...","flightNumbers":["..."],"deepLink":"..." },
+  "passengers": [{ "title":"MR","firstName":"...","lastName":"...","passport":"...","dob":"..." }],
+  "contact": { "name":"...","email":"...","phone":"..." },
+  "pricing": { "basePrice": 174.09, "markupPercent": 10, "finalPrice": 191.5, "currency": "USD" },
+  "payment": "card",
+  "adminNotifyEmail": "ops@yourdomain.com",
+  "customerEmail": "customer@example.com",
+  "subjectAdmin": "[Rihla] Manual booking required ...",
+  "subjectCustomer": "Rihla booking confirmed ¡ª ...",
+  "htmlAdmin": "<!doctype html>...",
+  "htmlCustomer": "<!doctype html>..."
+}
+```
+
+## 4) Notes
+- The server treats a 2xx webhook response as ¡°notification accepted¡±. Actual email delivery is handled by n8n.
+- If the webhook fails, the booking is still created; the failure is logged on the booking/email log.
+- The admin email includes the raw Fly4all base price + markup + final price so you can book manually on Fly4all.

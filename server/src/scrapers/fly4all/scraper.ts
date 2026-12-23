@@ -9,10 +9,8 @@ const TOURSCOPE_API = process.env.FLY4ALL_API_BASE ?? 'https://api.tourscope.sit
 function resolveDebugDir(): string {
   const env = process.env.FLY4ALL_DEBUG_DIR;
   if (env) return path.resolve(env);
-  // Default to <server>/debug/fly4all regardless of cwd.
-  // src/scrapers/fly4all -> server/src; dist/scrapers/fly4all -> server/dist.
-  const serverRoot = path.resolve(__dirname, '..', '..', '..');
-  return path.join(serverRoot, 'debug', 'fly4all');
+  // Default to /tmp for container/Coolify safety (overridable via FLY4ALL_DEBUG_DIR).
+  return path.join('/tmp', 'fly4all');
 }
 const DEBUG_DIR = resolveDebugDir();
 

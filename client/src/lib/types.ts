@@ -13,6 +13,7 @@ export interface Leg { from: string; to: string; flightNo: string; departAt: str
 export interface FlightOffer {
   id: string; airline: { code: string; nameEn: string; nameAr: string };
   outbound: Leg; inbound?: Leg; perAdult: number; price: number; publicPrice: number;
+  currency?: string; deepLink?: string; source?: 'fly4all';
 }
 export interface FlightSearch { query: FlightQuery; offers: FlightOffer[]; dateStrip: { date: string; price: number | null }[]; agencyRate: boolean }
 

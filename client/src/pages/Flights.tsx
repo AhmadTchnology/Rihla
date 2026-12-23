@@ -3,11 +3,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plane, SlidersHorizontal, SearchX } from 'lucide-react';
 import { SearchBox } from '../components/SearchBox';
 import { TopBar } from '../components/ui';
-import { api, useAsync } from '../lib/api';
+import { useAsync } from '../lib/api';
 import { useI18n, time, dur } from '../lib/i18n';
 import { useAirports } from '../lib/meta';
 import { saveDraft } from '../lib/draft';
 import { useAuth } from '../lib/auth';
+import { fetchFly4allFlights } from '../lib/fly4all';
 import type { Cabin, FlightOffer, FlightSearch, Leg } from '../lib/types';
 
 function LegRow({ leg, airline }: { leg: Leg; airline: string }) {
@@ -26,6 +27,43 @@ function LegRow({ leg, airline }: { leg: Leg; airline: string }) {
   );
 }
 
+function toFlightSearch(q: Record<string, string>, data: Awaited<ReturnType<typeof fetchFly4allFlights>>): FlightSearch {
+  const pax = { adults: +(q.adults || 1) || 1, children: +(q.children || 0) || 0, infants: +(q.infants || 0) || 0 };
+  const totalPax = Math.max(1, pax.adults + pax.children + pax.infants);
+  const offers: FlightOffer[] = (data.offers || []).map((o) => {
+    const airlineName = o.airline || (o.flightNumbers[0] || 'Flight').slice(0, 2);
+    const code = (o.flightNumbers[0] || airlineName || 'FL').slice(0, 2).toUpperCase();
+    const departAt = o.departAt || `${data.date}T00:00:00`;
+    const durationMin = o.durationMinutes ?? 0;
+    const arriveAt = o.arriveAt || (durationMin ? new Date(Date.parse(departAt) + durationMin * 60000).toISOString().slice(0, 16) : departAt);
+    return {
+      id: o.id,
+      airline: { code, nameEn: airlineName, nameAr: airlineName },
+      outbound: {
+        from: o.from,
+        to: o.to,
+        flightNo: o.flightNumbers[0] || `${code}000`,
+        departAt,
+        arriveAt,
+        durationMin,
+        stops: o.stops ?? 0,
+      },
+      perAdult: o.price / totalPax,
+      price: o.price,
+      publicPrice: o.price,
+      currency: o.currency,
+      deepLink: o.deepLink,
+      source: 'fly4all',
+    };
+  });
+  return {
+    query: { from: q.from, to: q.to, date: q.date, returnDate: q.ret || undefined, adults: pax.adults, children: pax.children, infants: pax.infants, cabin: (q.cabin as Cabin) || 'economy' },
+    offers,
+    dateStrip: (data.dateStrip && data.dateStrip.length ? data.dateStrip : [{ date: data.date, price: offers.length ? Math.min(...offers.map((o) => o.price)) : null }]),
+    agencyRate: false,
+  };
+}
+
 export default function Flights() {
   const { tr, pick, money, lang, date } = useI18n();
   const [sp] = useSearchParams();
@@ -35,7 +73,10 @@ export default function Flights() {
   const q = Object.fromEntries(sp.entries());
   const key = sp.toString();
   const valid = !!(q.from && q.to && q.date);
-  const { data, error, loading } = useAsync(() => (valid ? api.get<FlightSearch>(`/flights/search?${key}`) : Promise.resolve(null)), [key]);
+  const { data, error, loading } = useAsync(
+    () => (valid ? fetchFly4allFlights({ from: q.from, to: q.to, date: q.date }).then((d) => toFlightSearch(q, d)) : Promise.resolve(null)),
+    [key],
+  );
 
   const [sort, setSort] = useState<'price' | 'fast' | 'early'>('price');
   const [stops, setStops] = useState<'any' | 'direct'>('any');
@@ -117,7 +158,7 @@ export default function Flights() {
                   <span className="muted small grow" style={{ textAlign: 'end' }}>{shown.length} {tr('رحلة', 'flights')}</span>
                 </div>
                 {loading && !data && Array.from({ length: 4 }, (_, i) => <div key={i} className="skel" style={{ height: 118, marginBottom: 12 }} />)}
-                {error && <div className="alert alert-err">{tr('تعذّر البحث. ', 'Search failed. ')}{`${error.message}`}</div>}
+                {error && <div className="alert alert-err">{tr('تعذّر البحث. ', 'Search failed. ')}{`${error.message}`}{error.message.includes('not_cached') ? ` ${tr('شغّل الكاش أولاً أو فعّل FLY4ALL_LIVE.', 'Run the scraper cache or enable FLY4ALL_LIVE.')}` : ''}</div>}
                 {data && !shown.length && <div className="empty panel"><SearchX size={32} /><h3>{tr('لا توجد رحلات بهذه التصفية', 'No flights match these filters')}</h3><p>{tr('خفّف التصفية أو غيّر التاريخ.', 'Loosen the filters or change the date.')}</p></div>}
                 {shown.map((o) => (
                   <article className="fcard" key={o.id}>
