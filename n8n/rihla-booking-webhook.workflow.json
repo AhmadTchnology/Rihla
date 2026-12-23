@@ -1,0 +1,100 @@
+{
+  "name": "Rihla - Booking to Email",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rihla-booking",
+        "responseMode": "onReceived",
+        "responseData": "allEntries",
+        "options": {}
+      },
+      "id": "1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        260,
+        300
+      ],
+      "webhookId": "rihla-booking"
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env.SMTP_FROM || 'bookings@rihla.iq'}}",
+        "toEmail": "={{$json.body?.adminNotifyEmail || $json.adminNotifyEmail || $json.body?.contact?.email || $json.contact?.email}}",
+        "subject": "={{$json.body?.subjectAdmin || $json.subjectAdmin}}",
+        "emailFormat": "html",
+        "html": "={{$json.body?.htmlAdmin || $json.htmlAdmin}}",
+        "options": {
+          "replyTo": "={{$json.body?.contact?.email || $json.contact?.email}}"
+        }
+      },
+      "id": "2",
+      "name": "Send Admin Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        560,
+        180
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_YOUR_SMTP_CREDENTIAL_ID",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env.SMTP_FROM || 'bookings@rihla.iq'}}",
+        "toEmail": "={{$json.body?.customerEmail || $json.customerEmail || $json.body?.contact?.email || $json.contact?.email}}",
+        "subject": "={{$json.body?.subjectCustomer || $json.subjectCustomer}}",
+        "emailFormat": "html",
+        "html": "={{$json.body?.htmlCustomer || $json.htmlCustomer}}",
+        "options": {}
+      },
+      "id": "3",
+      "name": "Send Customer Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        560,
+        420
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_YOUR_SMTP_CREDENTIAL_ID",
+          "name": "SMTP account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Send Admin Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Customer Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {}
+}

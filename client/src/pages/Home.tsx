@@ -1,14 +1,12 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { BadgeCheck, Headset, Receipt, Wallet, Users, Percent, FileSpreadsheet, ArrowLeft, ArrowRight } from 'lucide-react';
+import { BadgeCheck, Headset, Receipt, Wallet, Users, Percent, FileSpreadsheet, ArrowLeft, ArrowRight, Clock } from 'lucide-react';
 import { HeroSlides } from '../components/HeroSlides';
 import { SearchBox } from '../components/SearchBox';
-import { HotelArt, Stars } from '../components/ui';
 import { api, qs, useAsync } from '../lib/api';
 import { useI18n, addDays, todayStr } from '../lib/i18n';
-import type { HotelBase } from '../lib/types';
 
 interface Dest { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; from: number | null }
-interface HomeData { destinations: Dest[]; hotels: (HotelBase & { nightly: number })[]; date: string }
+interface HomeData { destinations: Dest[]; hotels: unknown[]; date: string; hotelsSoon?: boolean }
 
 export default function Home() {
   const { tr, pick, money, lang } = useI18n();
@@ -59,27 +57,25 @@ export default function Home() {
               </button>
             ) : <div key={i} className="skel dest-skel" />)}
           </div>
+          {data && data.destinations.length === 0 && (
+            <div className="empty panel" style={{ marginTop: '1rem' }}>
+              <Clock size={28} />
+              <h3>{tr('أسعار الوجهات قادمة قريباً', 'Destination prices are coming soon')}</h3>
+              <p className="muted">{tr('يمكنك البحث عن رحلتك الآن، وستظهر أسعار الوجهات هنا بعد أول تحديث للأسعار.', 'You can search for your flight now; destination prices appear here after the first fare update.')}</p>
+            </div>
+          )}
         </div>
       </section>
 
       <section className="section" style={{ paddingTop: 0 }}>
         <div className="container">
           <div className="section-head">
-            <div><h2>{tr('فنادق مختارة', 'Hotels to start with')}</h2></div>
-            <Link to="/hotels" className="link-more">{tr('كل الفنادق', 'Browse hotels')}</Link>
+            <div><h2>{tr('الفنادق', 'Hotels')}</h2></div>
           </div>
-          <div className="hotel-row">
-            {(data?.hotels ?? []).map((h) => (
-              <Link key={h.id} className="hcard" to={`/hotels/${h.id}?${qs({ in: addDays(todayStr(), 14), out: addDays(todayStr(), 17), rooms: 1, guests: 2 })}`}>
-                <HotelArt hue={h.hue} name={pick(h, 'name')} />
-                <div className="hcard-body">
-                  <Stars n={h.stars} />
-                  <h3>{pick(h, 'name')}</h3>
-                  <p className="muted small">{pick(h, 'area')}</p>
-                  <p className="row between"><span className="badge badge-teal num">{h.rating.toFixed(1)}</span><span>{tr('من', 'from')} <b className="num">{money(h.nightly)}</b> <small className="muted">/ {tr('ليلة', 'night')}</small></span></p>
-                </div>
-              </Link>
-            ))}
+          <div className="empty panel">
+            <Clock size={28} />
+            <h3>{tr('حجوزات الفنادق قادمة قريباً', 'Hotel bookings are coming soon')}</h3>
+            <p className="muted">{tr('نعمل على توفير أفضل أسعار الفنادق لك. حالياً يمكنك حجز الطيران فقط.', 'We are working on bringing you the best hotel rates. For now, flight booking is available.')}</p>
           </div>
         </div>
       </section>

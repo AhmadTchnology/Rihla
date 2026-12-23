@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Clock } from 'lucide-react';
 import { api, useAsync } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useToast, Modal } from '../components/ui';
@@ -35,12 +35,20 @@ export default function Service({ kind }: { kind: Kind }) {
 
   const name = (i: Item) => pick(i, 'title') || pick(i, 'country') || pick(i, 'name') || pick(i, 'region');
   const price = (i: Item) => (i.price ?? i.priceFrom) as number;
+  const items = data ?? [];
   return (
     <div className="page">
       <div className="page-head"><div className="container"><h1>{titles[0]}</h1><p>{titles[1]}</p></div></div>
       <div className="container" style={{ paddingBlock: '2rem' }}>
+        {items.length === 0 && (
+          <div className="empty panel" style={{ marginBottom: '2rem' }}>
+            <Clock size={28} />
+            <h3>{tr('التفاصيل والأسعار قادمة قريباً', 'Details and prices are coming soon')}</h3>
+            <p className="muted">{tr('أرسل طلبك الآن وسنتواصل معك بالتفاصيل والأسعار مباشرة.', 'Send your request now and we will contact you directly with details and prices.')}</p>
+          </div>
+        )}
         <div className="svc-grid">
-          {(data ?? []).map((i) => (
+          {items.map((i) => (
             <article className="panel panel-pad stack svc-card" key={i.id}>
               <h3>{name(i)}</h3>
               {kind === 'groups' && <><p className="muted small">{i.days} {tr('أيام', 'days')}</p><ul className="checks">{(lang === 'ar' ? i.includesAr : i.includesEn).map((x: string) => <li key={x}><CheckCircle2 size={16} />{x}</li>)}</ul></>}

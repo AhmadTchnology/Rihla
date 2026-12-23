@@ -9,6 +9,7 @@
     "build:netlify": "npm run build -w client",
     "start": "npm run start -w server",
     "db:migrate": "npm run db:migrate -w server",
+    "scrape:fly4all": "tsx server/scripts/scrape-fly4all.ts",
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
     "deploy:netlify": "netlify deploy --prod --dir=client/dist"
   },

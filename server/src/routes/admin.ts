@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { users } from '../db/users';
 import { addTx, db } from '../store';
 import { HttpError, publicUser, requireRole } from '../lib/auth';
+import { getPricingSettings, setPricingSettings } from '../db/settings';
 import type { Agency } from '../types';
 
 export const admin = Router();
@@ -32,13 +33,17 @@ admin.get('/overview', (_req, res) => {
   });
 });
 
-const pct = z.coerce.number().min(-50).max(100);
-admin.get('/pricing', (_req, res) => res.json(db.settings));
-admin.put('/pricing', (req, res) => {
+// Pricing is stored in Postgres (price_settings) so the Fly4all markup applies
+// at read time and takes effect immediately without a re-scrape.
+const pct = z.coerce.number().min(-50).max(500);
+admin.get('/pricing', async (_req, res) => res.json(await getPricingSettings()));
+admin.put('/pricing', async (req, res) => {
   const s = z.object({ flightsAdjustPct: pct, hotelsAdjustPct: pct }).parse(req.body);
-  db.settings.flightsAdjustPct = s.flightsAdjustPct;
-  db.settings.hotelsAdjustPct = s.hotelsAdjustPct;
-  res.json(db.settings);
+  const saved = await setPricingSettings(s);
+  // Keep in-memory mirror in sync for any legacy code path still reading it.
+  db.settings.flightsAdjustPct = saved.flightsAdjustPct;
+  db.settings.hotelsAdjustPct = saved.hotelsAdjustPct;
+  res.json(saved);
 });
 
 const decorate = (a: Agency) => ({

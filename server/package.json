@@ -4,10 +4,11 @@
   "version": "0.1.0",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'),p=require('path'); const cp=(s,d)=>{fs.mkdirSync(p.dirname(d),{recursive:true});fs.copyFileSync(s,d);}; cp('src/db/schema.sql','dist/db/schema.sql'); const md='migrations'; if(fs.existsSync(md)){fs.mkdirSync('dist/migrations',{recursive:true}); for(const f of fs.readdirSync(md)) if(f.endsWith('.sql')) cp(p.join(md,f),p.join('dist/migrations',f)); } console.log('copied sql assets');\"",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "tsx src/db/migrate.ts",
+    "scrape:fly4all": "tsx scripts/scrape-fly4all.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -16,7 +17,10 @@
     "express": "^5.1.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
+    "node-cron": "^4.6.0",
+    "nodemailer": "^10.6.8",
     "pg": "^8.13.1",
+    "playwright": "^1.66.1",
     "serverless-http": "^3.2.0",
     "zod": "^3.24.1"
   },
@@ -27,6 +31,8 @@
     "@types/express": "^5.0.0",
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.10.0",
+    "@types/node-cron": "^3.0.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.10",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

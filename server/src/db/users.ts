@@ -2,7 +2,6 @@ import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
 import { config } from '../config';
-import { AGENCY_IDS } from '../store';
 import type { User } from '../types';
 
 export type NewUser = Omit<User, 'id' | 'createdAt'>;
@@ -71,15 +70,17 @@ class PgUsers implements UserRepo {
 
 export const users: UserRepo = pool ? new PgUsers(pool) : new MemoryUsers();
 
-/** Demo accounts. Change or remove before going live. */
-export async function seedUsers() {
-  const demo: Array<[string, string, string, User['role'], string?]> = [
-    ['admin@rihla.iq', 'Admin@12345', 'Rihla Admin', 'admin'],
-    ['agency@rihla.iq', 'Agency@12345', 'Zainab Ali', 'agency', AGENCY_IDS.baghdadWings],
-    ['visitor@rihla.iq', 'Visitor@12345', 'Omar Hassan', 'visitor'],
-  ];
-  for (const [email, password, name, role, agencyId] of demo) {
-    if (await users.findByEmail(email)) continue;
-    await users.create({ email, name, role, agencyId, passwordHash: await bcrypt.hash(password, 10) });
-  }
+/**
+ * Bootstrap admin so a fresh deployment can be administered. Runs at startup and
+ * only creates the account when no admin exists yet. Credentials come from env
+ * (ADMIN_EMAIL / ADMIN_PASSWORD) - change them before going live.
+ */
+export async function ensureBootstrapAdmin() {
+  const email = (process.env.ADMIN_EMAIL ?? 'admin@rihla.iq').toLowerCase();
+  const password = process.env.ADMIN_PASSWORD ?? 'Admin@12345';
+  const existing = await users.list().catch(() => []);
+  if (existing.some((u) => u.role === 'admin')) return;
+  if (await users.findByEmail(email)) return;
+  await users.create({ email, name: 'Rihla Admin', role: 'admin', passwordHash: await bcrypt.hash(password, 10) });
+  console.log(`Bootstrap admin created: ${email} (set ADMIN_EMAIL / ADMIN_PASSWORD to change)`);
 }

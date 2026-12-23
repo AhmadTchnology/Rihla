@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, Printer, XCircle } from 'lucide-react';
 import { api, qs, useAsync } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { loadReceipt } from '../lib/draft';
+import { getFly4allBooking } from '../lib/fly4all';
 import type { Booking } from '../lib/types';
 
 export function BookingCard({ b }: { b: Booking }) {
@@ -21,13 +22,40 @@ export function BookingCard({ b }: { b: Booking }) {
   );
 }
 
+function fromFly4all(x: any): Booking {
+  const o = x.offer || {};
+  return {
+    ref: x.reference,
+    kind: 'flight',
+    status: x.status || 'confirmed',
+    createdAt: x.createdAt,
+    total: Number(x.finalPrice),
+    publicTotal: Number(x.finalPrice),
+    summary: {
+      titleEn: `${o.from || ''} → ${o.to || ''} · ${o.airline || 'Flight'}`,
+      titleAr: `${o.from || ''} → ${o.to || ''} · ${o.airline || 'رحلة'}`,
+      subtitleEn: (o.flightNumbers || []).join(', '),
+      subtitleAr: (o.flightNumbers || []).join(', '),
+      date: (o.departAt || '').slice(0, 10) || x.createdAt?.slice(0, 10) || '',
+    },
+    passengers: (x.passengers || []).map((p: any) => ({ type: 'adult', firstName: p.firstName, lastName: p.lastName, passport: p.passport, dob: p.dob })),
+    contact: x.contact || { email: '', phone: '' },
+    payment: x.payment || 'card',
+  };
+}
+
 export default function BookingPage() {
   const { ref = '' } = useParams();
   const [sp] = useSearchParams();
   const { tr } = useI18n();
   const local = loadReceipt(ref);
   const email = sp.get('email') ?? '';
-  const { data, error } = useAsync(() => (local ? Promise.resolve(local) : api.get<Booking>(`/bookings/track?${qs({ ref, email })}`)), [ref]);
+  const { data, error } = useAsync(async () => {
+    if (local) return local;
+    // Prefer Fly4all real booking lookup (public by ref).
+    try { return fromFly4all(await getFly4allBooking(ref)); } catch { /* fall back */ }
+    return api.get<Booking>(`/bookings/track?${qs({ ref, email })}`);
+  }, [ref, email]);
   const b = data;
   return (
     <div className="page"><div className="container" style={{ maxWidth: 680, paddingBlock: '2rem' }}>
