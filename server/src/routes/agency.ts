@@ -2,9 +2,11 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
+import { agencies } from '../db/agencies';
+import { bookings, toClientBooking } from '../db/fly4allBookings';
 import { users } from '../db/users';
-import { addTx, db } from '../store';
-import { HttpError, publicUser, requireRole } from '../lib/auth';
+import { HttpError, limit, publicUser, requireRole } from '../lib/auth';
+import { sendAdminNotice, esc } from '../lib/mailer';
 
 export const agency = Router();
 agency.use(requireRole('agency'));
@@ -17,35 +19,42 @@ function current(req: Express.Request) {
 
 agency.get('/overview', async (req, res) => {
   const a = current(req);
-  const mine = db.bookings.filter((b) => b.agencyId === a.id);
-  const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
-  const month = mine.filter((b) => b.status !== 'cancelled' && new Date(b.createdAt) >= monthStart);
+  const month = await bookings.agencyMonth(a.id);
   res.json({
     agency: a,
-    stats: {
-      bookingsThisMonth: month.length,
-      spendThisMonth: Math.round(month.reduce((s, b) => s + b.total, 0)),
-      savedThisMonth: Math.round(month.reduce((s, b) => s + (b.publicTotal - b.total), 0)),
-      teamSize: (await users.listByAgency(a.id)).length,
-    },
-    recent: mine.slice(0, 5),
-    transactions: db.txs.filter((t) => t.agencyId === a.id).slice(0, 5),
+    stats: { bookingsThisMonth: month.bookings, spendThisMonth: month.spend, savedThisMonth: month.saved, teamSize: (await users.listByAgency(a.id)).length },
+    recent: (await bookings.list({ agencyId: a.id, limit: 5 })).map(toClientBooking),
+    transactions: (await agencies.transactions(a.id, 5)),
   });
 });
 
-agency.get('/wallet', (req, res) => {
+agency.get('/wallet', async (req, res) => {
   const a = current(req);
-  res.json({ balance: a.walletBalance, status: a.status, transactions: db.txs.filter((t) => t.agencyId === a.id) });
+  res.json({
+    balance: a.walletBalance, status: a.status,
+    transactions: await agencies.transactions(a.id),
+    pendingTopups: await agencies.listTopups({ agencyId: a.id, status: 'pending' }),
+  });
 });
 
-// Demo top-up: credits immediately. Replace with a real payment-gateway callback.
-agency.post('/wallet/topup', (req, res) => {
+/**
+ * Top-ups are requests, not credits: nothing is added to the wallet until the admin confirms the money arrived
+ * (bank transfer, ZainCash, ...) and approves the request in the dashboard.
+ */
+agency.post('/wallet/topup', limit(5, 60_000, 'agency-topup'), async (req, res) => {
   const a = current(req);
   if (a.status !== 'active') throw new HttpError(403, 'Your agency account is not active yet', 'AGENCY_NOT_ACTIVE');
-  const { amount, method } = z.object({ amount: z.coerce.number().min(50).max(50000), method: z.enum(['zaincash', 'qicard', 'fastpay', 'bank']) }).parse(req.body);
-  a.walletBalance = Math.round((a.walletBalance + amount) * 100) / 100;
-  addTx({ agencyId: a.id, type: 'topup', amount, note: method, by: req.auth!.user.name });
-  res.status(201).json({ balance: a.walletBalance });
+  const body = z.object({
+    amount: z.coerce.number().min(50).max(50000),
+    method: z.enum(['zaincash', 'qicard', 'fastpay', 'bank']),
+    reference: z.string().trim().max(80).default(''),
+  }).parse(req.body);
+  const t = await agencies.createTopupRequest(a.id, body.amount, body.method, body.reference, req.auth!.user.name);
+  void sendAdminNotice(
+    `[Rihla] Wallet top-up request: ${a.name} USD ${body.amount}`,
+    `<p><b>${esc(a.name)}</b> asked to add <b>USD ${body.amount}</b> to its wallet via ${esc(body.method)}.${body.reference ? ` Payment reference: ${esc(body.reference)}.` : ''}</p><p>Confirm the money arrived, then approve it in the admin dashboard (Agencies).</p>`,
+  );
+  res.status(201).json({ request: t });
 });
 
 agency.get('/team', async (req, res) => {
@@ -53,11 +62,11 @@ agency.get('/team', async (req, res) => {
   res.json((await users.listByAgency(a.id)).map(publicUser));
 });
 
-agency.post('/team', async (req, res) => {
+agency.post('/team', limit(10, 60_000, 'agency-team'), async (req, res) => {
   const a = current(req);
   const { name, email } = z.object({ name: z.string().trim().min(2).max(80), email: z.string().trim().toLowerCase().email() }).parse(req.body);
   if (await users.findByEmail(email)) throw new HttpError(409, 'This email is already registered', 'EMAIL_TAKEN');
-  const temp = randomBytes(6).toString('base64url');
+  const temp = randomBytes(9).toString('base64url');
   const u = await users.create({ name, email, role: 'agency', agencyId: a.id, passwordHash: await bcrypt.hash(temp, 10) });
   res.status(201).json({ user: publicUser(u), tempPassword: temp });
 });

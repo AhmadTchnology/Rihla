@@ -1,73 +1,68 @@
 import cron from 'node-cron';
-import { listWatchRoutes, saveEntry, recordSearchRun } from '../scrapers/fly4all/cache';
-import { scrapeFlights } from '../scrapers/fly4all/scraper';
+import { airports } from '../data/airports';
+import { getEntry, isFresh, listWatchRoutes, pruneOld, seedWatchRoutes } from '../scrapers/fly4all/cache';
+import { refresh } from './fly4allSearch';
+import { retryUnsentEmails } from './fly4allBookingService';
 import type { SearchParams } from '../scrapers/fly4all/types';
 
 const ENABLED = process.env.FLY4ALL_SCHEDULE === 'true';
-const CRON = process.env.FLY4ALL_CRON || '15 3 * * *'; // daily 03:15 by default
+const CRON = process.env.FLY4ALL_CRON || '15 */6 * * *'; // every 6 hours
 const DELAY_MS = Math.max(3000, Number(process.env.FLY4ALL_SCHEDULE_DELAY_MS ?? 5000));
+/** Skip searches whose cached fares are newer than this (restarts must not re-scrape everything). */
+const MIN_AGE_MS = Number(process.env.FLY4ALL_SCHEDULE_MIN_AGE_MINUTES ?? 120) * 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-function ymd(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 let running = false;
 
-async function refreshOnce(): Promise<void> {
-  if (running) {
-    console.log('[fly4all] scheduler: previous run still in progress, skipping');
-    return;
-  }
+export async function refreshWatchRoutes(): Promise<void> {
+  if (running) { console.log('[fly4all] scheduler: previous run still in progress, skipping'); return; }
   running = true;
-  const startedAll = Date.now();
+  const t0 = Date.now();
   try {
     const routes = (await listWatchRoutes()).filter((r) => r.active);
-    if (!routes.length) {
-      console.log('[fly4all] scheduler: no active watch routes');
-      return;
-    }
-    const jobs: SearchParams[] = [];
-    for (const r of routes) {
-      for (const days of r.daysAhead) {
-        const date = ymd(new Date(Date.now() + days * 86_400_000));
-        jobs.push({ from: r.from, to: r.to, date });
-      }
-    }
-    console.log(`[fly4all] scheduler: refreshing ${jobs.length} searches across ${routes.length} routes (delay ${DELAY_MS}ms)`);
-    for (let i = 0; i < jobs.length; i++) {
-      const p = jobs[i];
-      const startedAt = new Date();
+    const jobs: SearchParams[] = routes.flatMap((r) => r.daysAhead.map((d) => ({ from: r.from, to: r.to, date: ymd(new Date(Date.now() + d * 86_400_000)) })));
+    console.log(`[fly4all] scheduler: ${jobs.length} searches across ${routes.length} routes`);
+    let ran = 0;
+    for (const p of jobs) {
+      const cached = await getEntry(p).catch(() => null);
+      if (cached && isFresh(cached, MIN_AGE_MS)) continue;
       try {
-        // one search at a time (sequential) + polite delay between searches
-        const offers = await scrapeFlights(p);
-        await saveEntry(p, offers);
-        await recordSearchRun(`${p.from}-${p.to}`, p.date, 'ok', offers.length, undefined, startedAt);
-        console.log(`[fly4all] scheduler: ${p.from}-${p.to} ${p.date} -> ${offers.length} offers`);
-      } catch (err: any) {
-        console.error(`[fly4all] scheduler: ${p.from}-${p.to} ${p.date} failed:`, err?.message || err);
-        try { await recordSearchRun(`${p.from}-${p.to}`, p.date, 'error', 0, err?.message || String(err), startedAt); } catch {}
-      }
-      if (i < jobs.length - 1) await sleep(DELAY_MS); // >=3s between searches
+        await refresh(p, { force: true, allowQueueOverflow: true }); // sequential + polite delay
+      } catch { /* refresh() already logged and recorded the failure */ }
+      ran++;
+      await sleep(DELAY_MS);
     }
-    console.log(`[fly4all] scheduler: done in ${Math.round((Date.now() - startedAll) / 1000)}s`);
-  } catch (err: any) {
-    console.error('[fly4all] scheduler error:', err?.message || err);
+    const pruned = await pruneOld();
+    console.log(`[fly4all] scheduler: ${ran} searches in ${Math.round((Date.now() - t0) / 1000)}s; pruned ${pruned.offers} old offers`);
+  } catch (err) {
+    console.error('[fly4all] scheduler error:', err instanceof Error ? err.message : err);
   } finally {
     running = false;
   }
 }
 
-export function startFly4allScheduler(): void {
+const timers: Array<ReturnType<typeof setInterval> | { stop: () => void }> = [];
+
+export async function startBackgroundJobs(): Promise<void> {
+  // Booking emails: retry until the admin copy is delivered, whatever the fares scheduler is doing.
+  timers.push(setInterval(() => { void retryUnsentEmails().catch((e) => console.error('[mail] retry failed:', e)); }, 60_000));
+
+  const seeded = await seedWatchRoutes(new Set(airports.map((a) => a.code))).catch((e) => { console.error('[fly4all] seeding failed:', e); return 0; });
+  if (seeded) console.log(`[fly4all] seeded ${seeded} default watch routes`);
+
   if (!ENABLED) {
-    console.log('[fly4all] scheduler disabled (set FLY4ALL_SCHEDULE=true to enable)');
+    console.log('[fly4all] scheduler disabled (set FLY4ALL_SCHEDULE=true to keep popular routes fresh)');
     return;
   }
-  if (!cron.validate(CRON)) {
-    console.error(`[fly4all] invalid FLY4ALL_CRON: ${CRON}`);
-    return;
-  }
-  cron.schedule(CRON, () => { void refreshOnce(); });
+  if (!cron.validate(CRON)) { console.error(`[fly4all] invalid FLY4ALL_CRON: ${CRON}`); return; }
+  timers.push(cron.schedule(CRON, () => { void refreshWatchRoutes(); }));
   console.log(`[fly4all] scheduler enabled: ${CRON}`);
+  // Warm an empty cache shortly after boot so the home page has fares without waiting for the first tick.
+  setTimeout(() => { void refreshWatchRoutes(); }, 20_000).unref();
+}
+
+export function stopBackgroundJobs(): void {
+  for (const t of timers) { if ('stop' in t) t.stop(); else clearInterval(t); }
 }

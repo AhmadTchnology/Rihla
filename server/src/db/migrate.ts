@@ -15,6 +15,19 @@ export async function runMigrations(): Promise<void> {
     console.warn('[db] DATABASE_URL not set - skipping migrations (in-memory mode)');
     return;
   }
+  // One instance migrates at a time (rolling deploys can start two containers briefly).
+  const lock = await pool.connect();
+  try {
+    await lock.query('SELECT pg_advisory_lock(727274)');
+    await applyAll(lock);
+  } finally {
+    await lock.query('SELECT pg_advisory_unlock(727274)').catch(() => undefined);
+    lock.release();
+  }
+  await ensureBootstrapAdmin();
+}
+
+async function applyAll(pool: Pick<import('pg').PoolClient, 'query'>): Promise<void> {
   await pool.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
@@ -39,7 +52,6 @@ export async function runMigrations(): Promise<void> {
       throw err;
     }
   }
-  await ensureBootstrapAdmin();
 }
 
 function resolveSchemaPath(): string {

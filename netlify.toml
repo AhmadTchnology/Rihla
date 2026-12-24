@@ -1,59 +1,44 @@
-# Netlify configuration for Rihla
-# Supports two deployment modes:
-# 1. Static client only (default) - deploy client to Netlify, host API separately
-# 2. Full-stack with Netlify Functions - uncomment [functions] section below
+# Netlify: static client + an edge function that proxies /api/* to the Rihla API on Coolify.
+# Set these in Netlify > Site configuration > Environment variables:
+#   API_ORIGIN        https://api.yourdomain.com      (your Coolify server URL)
+#   API_PROXY_SECRET  <same random string as on the server>
 
 [build]
-  # Build the client workspace
-  base = "client"
-  command = "npm run build"
-  publish = "dist"
+  command = "npm run build:netlify"
+  publish = "client/dist"
 
-# SPA redirect - send all routes to index.html for client-side routing
+[build.environment]
+  NODE_VERSION = "22"
+  # Only the client is needed to build the site; skip the server's dependencies.
+  NPM_FLAGS = "--workspace=client --include-workspace-root=false"
+
+# Single-page app: unknown paths serve index.html. (/api/* is handled by the edge function first.)
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
 
-# Security headers
 [[headers]]
   for = "/*"
   [headers.values]
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     X-Frame-Options = "DENY"
-    X-XSS-Protection = "1; mode=block"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 
-# Cache static assets
 [[headers]]
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
 
 [[headers]]
-  for = "*.svg"
+  for = "/*.svg"
   [headers.values]
-    Cache-Control = "public, max-age=31536000, immutable"
+    Cache-Control = "public, max-age=86400"
 
-# API proxy redirect (for client-only deployment with external API)
-# Uncomment and set your API URL:
-# [[redirects]]
-#   from = "/api/*"
-#   to = "https://your-api-domain.com/api/:splat"
-#   status = 200
-#   force = true
-
-# Netlify Functions configuration (for full-stack deployment)
-# Uncomment to enable API functions:
-# [functions]
-#   directory = "netlify/functions"
-#   node_bundler = "esbuild"
-#   included_files = ["server/src/**/*", "server/package.json"]
-
-# Environment variables (set these in Netlify dashboard instead)
-# [build.environment]
-#   VITE_API_URL = "https://your-api-domain.com"
-#   DATABASE_URL = "postgresql://..."
-#   JWT_SECRET = "your-secret"
-#   NODE_ENV = "production"
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

@@ -145,6 +145,7 @@ function normalise(o: Obj, params: SearchParams, deepLink: string): Fly4allOffer
     arriveAt: arrives[arrives.length - 1] ?? null,
     durationMinutes,
     stops,
+    via: [],
     price: money.price,
     currency: money.currency,
     deepLink,

@@ -22,7 +22,7 @@
     {
       "parameters": {
         "fromEmail": "={{$env.SMTP_FROM || 'bookings@rihla.iq'}}",
-        "toEmail": "={{$json.body?.adminNotifyEmail || $json.adminNotifyEmail || $json.body?.contact?.email || $json.contact?.email}}",
+        "toEmail": "={{$json.body?.adminNotifyEmail || $json.adminNotifyEmail}}",
         "subject": "={{$json.body?.subjectAdmin || $json.subjectAdmin}}",
         "emailFormat": "html",
         "html": "={{$json.body?.htmlAdmin || $json.htmlAdmin}}",
@@ -48,7 +48,7 @@
     {
       "parameters": {
         "fromEmail": "={{$env.SMTP_FROM || 'bookings@rihla.iq'}}",
-        "toEmail": "={{$json.body?.customerEmail || $json.customerEmail || $json.body?.contact?.email || $json.contact?.email}}",
+        "toEmail": "={{$json.body?.customerEmail || $json.customerEmail}}",
         "subject": "={{$json.body?.subjectCustomer || $json.subjectCustomer}}",
         "emailFormat": "html",
         "html": "={{$json.body?.htmlCustomer || $json.htmlCustomer}}",
@@ -67,7 +67,8 @@
           "id": "REPLACE_WITH_YOUR_SMTP_CREDENTIAL_ID",
           "name": "SMTP account"
         }
-      }
+      },
+      "continueOnFail": true
     }
   ],
   "connections": {
