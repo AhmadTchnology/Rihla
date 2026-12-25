@@ -4,7 +4,6 @@ import { ArrowLeftRight, BedDouble, CalendarDays, MapPin, Minus, Plane, PlaneTak
 import { useI18n, todayStr, addDays } from '../lib/i18n';
 import { qs } from '../lib/api';
 import { useAirports, useHotelCities } from '../lib/meta';
-import type { Cabin } from '../lib/types';
 import { useClickAway } from './ui';
 
 interface Opt { value: string; label: string; sub: string; search: string }
@@ -70,7 +69,7 @@ function Counter({ label, sub, value, min, max, onChange }: { label: string; sub
   );
 }
 
-export interface FlightInit { from?: string; to?: string; date?: string; returnDate?: string; adults?: number; children?: number; infants?: number; cabin?: Cabin }
+export interface FlightInit { from?: string; to?: string; date?: string; returnDate?: string; adults?: number; children?: number; infants?: number }
 export interface HotelInit { cityId?: string; checkIn?: string; checkOut?: string; rooms?: number; guests?: number }
 
 export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base }: {
@@ -86,7 +85,7 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
   const [round, setRound] = useState(flight ? !!flight.returnDate || !flight.date : true);
   const [f, setF] = useState({
     from: flight?.from ?? 'BGW', to: flight?.to ?? '', date: flight?.date ?? addDays(today, 14), ret: flight?.returnDate ?? addDays(flight?.date ?? today, flight?.date ? 7 : 21),
-    adults: flight?.adults ?? 1, children: flight?.children ?? 0, infants: flight?.infants ?? 0, cabin: (flight?.cabin ?? 'economy') as Cabin,
+    adults: flight?.adults ?? 1, children: flight?.children ?? 0, infants: flight?.infants ?? 0,
   });
   const [h, setH] = useState({ cityId: hotel?.cityId ?? '', checkIn: hotel?.checkIn ?? addDays(today, 14), checkOut: hotel?.checkOut ?? addDays(today, 17), rooms: hotel?.rooms ?? 1, guests: hotel?.guests ?? 2 });
   const [errs, setErrs] = useState<Record<string, string>>({});
@@ -103,7 +102,6 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
   }));
 
   const paxTotal = f.adults + f.children + f.infants;
-  const cabinName: Record<Cabin, string> = { economy: tr('اقتصادية', 'Economy'), premium: tr('اقتصادية مميزة', 'Premium economy'), business: tr('رجال الأعمال', 'Business') };
 
   const submitFlights = () => {
     const e: Record<string, string> = {};
@@ -113,7 +111,7 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
     if (round && f.ret < f.date) e.ret = tr('العودة قبل المغادرة', 'Return is before departure');
     setErrs(e);
     if (Object.keys(e).length) return;
-    nav(`${base ?? ''}/flights?${qs({ from: f.from, to: f.to, date: f.date, ret: round ? f.ret : undefined, adults: f.adults, children: f.children, infants: f.infants, cabin: f.cabin })}`);
+    nav(`${base ?? ''}/flights?${qs({ from: f.from, to: f.to, date: f.date, ret: round ? f.ret : undefined, adults: f.adults, children: f.children, infants: f.infants })}`);
   };
   const submitHotels = () => {
     const e: Record<string, string> = {};
@@ -163,18 +161,14 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
             <div className="field" ref={paxRef}>
               <span className="lbl" id="paxl">{tr('المسافرون', 'Travelers')}</span>
               <button type="button" className="input pax-btn" aria-haspopup="dialog" aria-expanded={paxOpen} aria-labelledby="paxl" onClick={() => setPaxOpen(!paxOpen)}>
-                <Users size={18} /><span>{paxTotal} {paxTotal === 1 ? tr('مسافر', 'traveler') : tr('مسافرين', 'travelers')}، {cabinName[f.cabin]}</span>
+                <Users size={18} /><span>{paxTotal} {paxTotal === 1 ? tr('مسافر', 'traveler') : tr('مسافرين', 'travelers')}، {tr('اقتصادية', 'Economy')}</span>
               </button>
               {paxOpen && (
                 <div className="pop pax-pop" role="dialog" aria-label={tr('المسافرون والدرجة', 'Travelers and cabin')}>
-                  <Counter label={tr('بالغون', 'Adults')} sub={tr('12 سنة فأكثر', '12+')} value={f.adults} min={1} max={9} onChange={(n) => setF({ ...f, adults: n, infants: Math.min(f.infants, n) })} />
-                  <Counter label={tr('أطفال', 'Children')} sub={tr('2 إلى 11 سنة', '2 to 11')} value={f.children} min={0} max={8} onChange={(n) => setF({ ...f, children: n })} />
+                  <Counter label={tr('بالغون', 'Adults')} sub={tr('12 سنة فأكثر', '12+')} value={f.adults} min={1} max={Math.max(1, 9 - f.children)} onChange={(n) => setF({ ...f, adults: n, infants: Math.min(f.infants, n) })} />
+                  <Counter label={tr('أطفال', 'Children')} sub={tr('2 إلى 11 سنة', '2 to 11')} value={f.children} min={0} max={9 - f.adults} onChange={(n) => setF({ ...f, children: n })} />
                   <Counter label={tr('رضّع', 'Infants')} sub={tr('أقل من سنتين', 'Under 2')} value={f.infants} min={0} max={f.adults} onChange={(n) => setF({ ...f, infants: n })} />
-                  <div className="cabins" role="radiogroup" aria-label={tr('الدرجة', 'Cabin')}>
-                    {(Object.keys(cabinName) as Cabin[]).map((c) => (
-                      <label key={c} data-on={f.cabin === c}><input type="radio" name="cabin" checked={f.cabin === c} onChange={() => setF({ ...f, cabin: c })} />{cabinName[c]}</label>
-                    ))}
-                  </div>
+                  <p className="muted small" style={{ margin: '.25rem 0 .5rem' }}>{tr('الأسعار للدرجة الاقتصادية. الرضّع: يؤكَّد سعرهم من فريقنا.', 'Fares are for Economy. Infant fares are confirmed by our team.')}</p>
                   <button type="button" className="btn btn-primary btn-sm btn-block" onClick={() => setPaxOpen(false)}>{tr('تم', 'Done')}</button>
                 </div>
               )}

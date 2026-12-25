@@ -9,7 +9,7 @@ import { useToast } from '../components/ui';
 
 export function StatusBadge({ s }: { s: Booking['status'] }) {
   const { tr } = useI18n();
-  const m = { confirmed: ['badge-ok', tr('مؤكد', 'Confirmed')], pending: ['badge-warn', tr('معلّق', 'Pending')], cancelled: ['badge-danger', tr('ملغى', 'Cancelled')] }[s];
+  const m = ({ confirmed: ['badge-ok', tr('مؤكد', 'Confirmed')], ticketed: ['badge-ok', tr('صدرت التذكرة', 'Ticketed')], pending: ['badge-warn', tr('معلّق', 'Pending')], cancelled: ['badge-danger', tr('ملغى', 'Cancelled')] } as Record<string, [string, string]>)[s] ?? ['badge-warn', s];
   return <span className={`badge ${m[0]}`}>{m[1]}</span>;
 }
 
@@ -30,7 +30,7 @@ export default function Account() {
       <h1 style={{ marginBottom: '1.25rem' }}>{user ? tr('حجوزاتي', 'My bookings') : tr('تتبّع الحجز', 'Track a booking')}</h1>
       {!user && (
         <form className="panel panel-pad form-grid" onSubmit={track} style={{ marginBottom: '1.5rem' }}>
-          <div className="field"><label htmlFor="r">{tr('رقم الحجز', 'Booking reference')}</label><input id="r" dir="ltr" placeholder="RH7K2M9Q" value={t.ref} onChange={(e) => setT({ ...t, ref: e.target.value })} required /></div>
+          <div className="field"><label htmlFor="r">{tr('رقم الحجز', 'Booking reference')}</label><input id="r" dir="ltr" placeholder="RHL-XXXXXXXX" value={t.ref} onChange={(e) => setT({ ...t, ref: e.target.value })} required /></div>
           <div className="field"><label htmlFor="m">{tr('البريد المستخدم عند الحجز', 'Email used at checkout')}</label><input id="m" type="email" dir="ltr" value={t.email} onChange={(e) => setT({ ...t, email: e.target.value })} required /></div>
           <div className="full row between wrap"><span className="muted small">{tr('أو', 'Or')} <Link className="link-more" to="/login?next=/account/bookings">{tr('سجّل الدخول لعرض كل حجوزاتك', 'sign in to see all your bookings')}</Link></span><button className="btn btn-primary">{tr('تتبّع', 'Track')}</button></div>
         </form>
@@ -44,10 +44,10 @@ export default function Account() {
               <thead><tr><th>{tr('المرجع', 'Reference')}</th><th>{tr('الحجز', 'Booking')}</th><th>{tr('التاريخ', 'Date')}</th><th>{tr('الإجمالي', 'Total')}</th><th>{tr('الحالة', 'Status')}</th><th /></tr></thead>
               <tbody>{data.map((b) => (
                 <tr key={b.ref}>
-                  <td><Link className="link-more ltr" to={`/booking/${b.ref}`} onClick={() => sessionStorage.setItem('rihla.receipt', JSON.stringify(b))}>{b.ref}</Link></td>
+                  <td><Link className="link-more ltr" to={`/booking/${b.ref}`}>{b.ref}</Link></td>
                   <td><b>{pick(b.summary, 'title')}</b><div className="muted small">{pick(b.summary, 'subtitle')}</div></td>
                   <td>{date(b.summary.date)}</td><td className="num">{money(b.total)}</td><td><StatusBadge s={b.status} /></td>
-                  <td>{b.status !== 'cancelled' && <button className="btn btn-ghost btn-sm" onClick={() => cancel(b.ref)}>{tr('إلغاء', 'Cancel')}</button>}</td>
+                  <td>{b.status === 'confirmed' && <button className="btn btn-ghost btn-sm" onClick={() => cancel(b.ref)}>{tr('إلغاء', 'Cancel')}</button>}</td>
                 </tr>))}
               </tbody>
             </table></div>

@@ -33,18 +33,9 @@ export function Login() {
     catch (x) { setError(err(x)); }
     setBusy(false);
   };
-  const demo = (email: string, password: string) => setF({ email, password });
   return (
     <Shell title={tr('تسجيل الدخول', 'Sign in')} sub={tr('للمسافرين ووكالات السفر والإدارة.', 'For travelers, agencies and admins.')}
-      aside={
-        <div className="panel panel-pad demo-box">
-          <h3>{tr('حسابات تجريبية', 'Demo accounts')}</h3>
-          <p className="muted small">{tr('اضغط لتعبئة الحقول.', 'Click to fill the form.')}</p>
-          {[['admin@rihla.iq', 'Admin@12345', tr('مدير', 'Admin')], ['agency@rihla.iq', 'Agency@12345', tr('وكالة', 'Agency')], ['visitor@rihla.iq', 'Visitor@12345', tr('زائر', 'Visitor')]].map(([e, p, l]) => (
-            <button key={e} type="button" className="demo-row" onClick={() => demo(e, p)}><b>{l}</b><span className="ltr muted small">{e}</span></button>
-          ))}
-        </div>
-      }>
+>
       <form className="stack" onSubmit={submit} noValidate>
         {error && <div className="alert alert-err" role="alert">{error}</div>}
         <div className="field"><label htmlFor="e">{tr('البريد الإلكتروني', 'Email')}</label><input id="e" type="email" dir="ltr" autoComplete="username" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></div>

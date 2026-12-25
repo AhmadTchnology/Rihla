@@ -29,7 +29,23 @@ class MemoryUsers implements UserRepo {
   async listByAgency(agencyId: string) { return [...this.rows.values()].filter((u) => u.agencyId === agencyId); }
 }
 
-export const pool = config.databaseUrl ? new Pool({ connectionString: config.databaseUrl }) : null;
+export const pool = config.databaseUrl
+  ? new Pool({
+      connectionString: config.databaseUrl,
+      max: Number(process.env.PG_POOL_MAX ?? 10),
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      ssl: process.env.PGSSL === 'require' ? { rejectUnauthorized: process.env.PGSSL_REJECT_UNAUTHORIZED !== 'false' } : undefined,
+    })
+  : null;
+
+// An idle client dropping (Postgres restart / failover) must not crash the process.
+pool?.on('error', (err) => console.error('[db] idle client error:', err.message));
+
+export function needPool(): Pool {
+  if (!pool) throw new Error('DATABASE_URL is not configured');
+  return pool;
+}
 
 interface Row {
   id: string; email: string; name: string; phone: string | null; role: User['role'];
@@ -72,15 +88,26 @@ export const users: UserRepo = pool ? new PgUsers(pool) : new MemoryUsers();
 
 /**
  * Bootstrap admin so a fresh deployment can be administered. Runs at startup and
- * only creates the account when no admin exists yet. Credentials come from env
- * (ADMIN_EMAIL / ADMIN_PASSWORD) - change them before going live.
+ * only creates the account when no admin exists yet. In production both
+ * ADMIN_EMAIL and a strong ADMIN_PASSWORD (10+ chars) are required; there is
+ * no built-in default password.
  */
 export async function ensureBootstrapAdmin() {
-  const email = (process.env.ADMIN_EMAIL ?? 'admin@rihla.iq').toLowerCase();
-  const password = process.env.ADMIN_PASSWORD ?? 'Admin@12345';
   const existing = await users.list().catch(() => []);
   if (existing.some((u) => u.role === 'admin')) return;
+
+  const email = (process.env.ADMIN_EMAIL ?? (config.isProd ? '' : 'admin@rihla.iq')).toLowerCase();
+  const password = process.env.ADMIN_PASSWORD ?? (config.isProd ? '' : 'Admin@12345');
+  const weak = password.length < 10 || /^(change-me|admin@12345|password)/i.test(password);
+  if (!email || (config.isProd && weak)) {
+    console.error('[admin] No admin user exists. Set ADMIN_EMAIL and a strong ADMIN_PASSWORD (10+ chars) and restart.');
+    if (config.isProd) throw new Error('Refusing to start without an admin account in production');
+    return;
+  }
   if (await users.findByEmail(email)) return;
-  await users.create({ email, name: 'Rihla Admin', role: 'admin', passwordHash: await bcrypt.hash(password, 10) });
-  console.log(`Bootstrap admin created: ${email} (set ADMIN_EMAIL / ADMIN_PASSWORD to change)`);
+  await users.create({
+    email, name: process.env.ADMIN_NAME ?? 'Rihla Admin', phone: process.env.ADMIN_PHONE || undefined,
+    role: 'admin', passwordHash: await bcrypt.hash(password, 12),
+  });
+  console.log(`Bootstrap admin created: ${email}`);
 }

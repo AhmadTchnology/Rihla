@@ -1,52 +1,37 @@
 # رحلة (Rihla)
 
-Flight and hotel booking template for Iraqi travelers. Arabic (RTL) and English, TypeScript, React, Node.js. Runs on mock data today; PostgreSQL and the data API plug in later.
+Flight and hotel booking template for Iraqi travelers. Arabic (RTL) and English, TypeScript, React, Node.js. Flights come from Fly4all, everything is stored in PostgreSQL, bookings are emailed to the admin for manual ticketing.
 
 ## Run it
 
 ```bash
+docker compose -f docker-compose.dev.yml up -d   # local PostgreSQL
+cp server/.env.example server/.env               # set DATABASE_URL, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
 npm install
-npm run dev          # API on :4000, site on http://localhost:5173
+npm run dev                                      # API on :4697, site on http://localhost:5173
 ```
 
-Production-style: `npm run build && npm start` (the API also serves the built client on :4000).
+Production: see [DEPLOY.md](DEPLOY.md) (Netlify site + API and PostgreSQL on Coolify). Tests: `TEST_DATABASE_URL=postgres://... npm test`.
 
-## Demo accounts (seeded)
-
-| Role | Email | Password |
-|---|---|---|
-| Admin | admin@rihla.iq | Admin@12345 |
-| Agency (active, 6% discount, $12,500 wallet) | agency@rihla.iq | Agency@12345 |
-| Visitor | visitor@rihla.iq | Visitor@12345 |
-
-Change or remove these in `server/src/db/users.ts` before going live.
+There are no demo accounts and no mock data. The first admin is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD` on first start.
 
 ## Roles
 
-- **Visitor**: search, book as guest or with an account, track bookings by reference + email.
-- **Agency**: "Register your company" creates a pending agency. After the admin approves it, the agency gets a dashboard, a shared team wallet, agency rates, team accounts, and group booking from a pasted passenger list.
-- **Admin**: sets the flight and hotel price adjustment (negative lowers, positive raises), sets each agency's discount, creates/approves/suspends agencies, adjusts wallets, sees all bookings, users and requests.
+- **Visitor**: search, book as a guest or with an account, track a booking with reference + email.
+- **Agency**: "Register your company" creates a pending agency. After the admin approves it, the agency gets a dashboard, a shared team wallet, agency rates, group booking from a name list, and team accounts. Wallet top-ups are requests that the admin confirms once the money arrived.
+- **Admin**: sets the flight price raise and the USD/IQD rate, manages agencies (status, discount, wallet), confirms top-ups, sees bookings with the Fly4all fare, raise and margin, marks bookings ticketed, manages which routes are refreshed, and sees service requests.
 
-Price = provider price x (1 + admin adjustment) x (1 - agency discount). Pricing runs on the server (`server/src/lib/pricing.ts`) and bookings are re-priced at checkout, so the client cannot change a price.
+Customer price = Fly4all fare x (1 + admin raise) x (1 - agency discount), per traveler, rounded to cents, times the number of paying travelers (adults and children). The server computes it (`server/src/lib/fly4allPricing.ts`); the client only displays it, and a booking is refused with `PRICE_CHANGED` if the price moved since the customer saw it.
 
-## Connect PostgreSQL (login system)
+## Fly4all fares and bookings
 
-1. Copy `server/.env.example` to `server/.env`, set `DATABASE_URL` and a long `JWT_SECRET`.
-2. `npm run db:migrate` creates the tables from `server/src/db/schema.sql` and seeds the demo users.
-3. Restart. Users and logins now live in Postgres (`server/src/db/users.ts`).
-
-Agencies, wallet ledger, bookings, price settings and requests are still in memory (`server/src/store.ts`). Their tables already exist in `schema.sql`; move each collection over when you have data to store. `users.agency_id` has no foreign key yet for that reason.
-
-## Connect the real data API
-
-Mock search lives in `server/src/lib/flights.ts` and `server/src/lib/hotels.ts` (data in `server/src/data/`). Replace `buildOffers` / `searchHotels` with provider calls that return the same shapes; pricing, booking and UI stay the same.
+`server/src/scrapers/fly4all` fetches one-adult economy fares from Fly4all's public search service and stores them in PostgreSQL (`fly4all_offers`). `server/src/lib/fly4allSearch.ts` serves them cache-first, refreshes them in the background (`FLY4ALL_SCHEDULE`) and on demand (`FLY4ALL_LIVE`), and re-checks a fare before it can be booked. Bookings are stored in `fly4all_bookings` with an offer snapshot and are emailed to the admin for manual ticketing (`server/src/lib/mailer.ts`: SMTP or the n8n workflow in `/n8n`). Hotels have no data source yet and show "coming soon".
 
 ## Front end notes
 
-- Language and currency (USD/IQD, demo rate in `client/src/lib/i18n.tsx`) switch from the navbar. Copy is inline as `tr('عربي', 'English')`; move to JSON if you add a third language.
+- Language and currency (USD/IQD, rate set by the admin in Pricing) switch from the navbar. Copy is inline as `tr('عربي', 'English')`; move to JSON if you add a third language.
 - Logo: `client/src/components/Logo.tsx` (also `public/logo.svg`, `logo-white.svg`). White over the home hero, color once the navbar turns white on scroll.
 - Hero slideshow: SVG scenes in `components/Scenes.tsx` (Istanbul, Paris, Dubai, Giza). For photos, render an `<img>` per slide in `HeroSlides.tsx`.
-- Hotel images are generated placeholders (`HotelArt`); fill `images` in `server/src/data/hotels.ts` for real photos.
 - Pages are code-split; home ships about 72 KB gzipped JS. No UI framework, one font family.
-- Payments are mocked; wire ZainCash, Qi Card, FastPay or a card gateway in `server/src/routes/bookings.ts`.
-- Legal pages and About text are placeholders.
+- No online payment is taken: the customer picks a preferred method and the team arranges payment after the booking (agencies pay from their wallet). To add a gateway, charge in `createBooking` (`server/src/lib/fly4allBookingService.ts`) before the insert.
+- Legal pages and About text are placeholders: replace them with your real terms, privacy policy and company details before launch.

@@ -1,0 +1,13 @@
+# Local PostgreSQL for development:  docker compose -f docker-compose.dev.yml up -d
+# then in server/.env:  DATABASE_URL=postgres://rihla:rihla@localhost:5432/rihla
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: rihla
+      POSTGRES_PASSWORD: rihla
+      POSTGRES_DB: rihla
+    ports: ["5432:5432"]
+    volumes: [rihla-db:/var/lib/postgresql/data]
+volumes:
+  rihla-db:

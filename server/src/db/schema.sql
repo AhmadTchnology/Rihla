@@ -1,8 +1,7 @@
--- Rihla target schema. Run with: npm run db:migrate
--- Today only `users` is read from Postgres; the other tables are ready for when
--- agencies, bookings and wallets move off the in-memory store (see src/store.ts).
+-- Rihla base schema (idempotent). Applied at startup by src/db/migrate.ts, followed by migrations/*.sql.
+-- Agencies, wallet, service requests and users live here. Fly4all offers and bookings
+-- are in migrations/001-003. The legacy `bookings` table below is no longer used.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS users (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),

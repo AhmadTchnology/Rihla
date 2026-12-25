@@ -1,14 +1,24 @@
+import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Clock, Printer, XCircle } from 'lucide-react';
-import { api, qs, useAsync } from '../lib/api';
-import { useI18n } from '../lib/i18n';
+import { CheckCircle2, Plane, Printer, Ticket, XCircle } from 'lucide-react';
+import { ApiError, useAsync } from '../lib/api';
+import { useI18n, time, dur } from '../lib/i18n';
 import { loadReceipt } from '../lib/draft';
-import { getFly4allBooking } from '../lib/fly4all';
-import type { Booking } from '../lib/types';
+import { trackBooking } from '../lib/fly4all';
+import { useAirports } from '../lib/meta';
+import type { Booking, BookingLegView, BookingView } from '../lib/types';
 
+const STATUS = (tr: (ar: string, en: string) => string) => ({
+  confirmed: ['badge-ok', tr('مؤكد', 'Confirmed')],
+  ticketed: ['badge-ok', tr('صدرت التذكرة', 'Ticketed')],
+  pending: ['badge-warn', tr('بانتظار الدفع', 'Awaiting payment')],
+  cancelled: ['badge-danger', tr('ملغى', 'Cancelled')],
+}) as Record<string, [string, string]>;
+
+/** Compact card used in lists (account, agency and admin dashboards). */
 export function BookingCard({ b }: { b: Booking }) {
   const { tr, pick, money, date } = useI18n();
-  const st = { confirmed: ['badge-ok', tr('مؤكد', 'Confirmed')], pending: ['badge-warn', tr('بانتظار الدفع', 'Awaiting payment')], cancelled: ['badge-danger', tr('ملغى', 'Cancelled')] }[b.status];
+  const st = STATUS(tr)[b.status] ?? STATUS(tr).confirmed;
   return (
     <div className="panel panel-pad stack">
       <div className="row between wrap"><div><div className="muted small">{tr('رقم الحجز', 'Booking reference')}</div><b className="ref ltr">{b.ref}</b></div><span className={`badge ${st[0]}`}>{st[1]}</span></div>
@@ -22,53 +32,79 @@ export function BookingCard({ b }: { b: Booking }) {
   );
 }
 
-function fromFly4all(x: any): Booking {
-  const o = x.offer || {};
-  return {
-    ref: x.reference,
-    kind: 'flight',
-    status: x.status || 'confirmed',
-    createdAt: x.createdAt,
-    total: Number(x.finalPrice),
-    publicTotal: Number(x.finalPrice),
-    summary: {
-      titleEn: `${o.from || ''} → ${o.to || ''} · ${o.airline || 'Flight'}`,
-      titleAr: `${o.from || ''} → ${o.to || ''} · ${o.airline || 'رحلة'}`,
-      subtitleEn: (o.flightNumbers || []).join(', '),
-      subtitleAr: (o.flightNumbers || []).join(', '),
-      date: (o.departAt || '').slice(0, 10) || x.createdAt?.slice(0, 10) || '',
-    },
-    passengers: (x.passengers || []).map((p: any) => ({ type: 'adult', firstName: p.firstName, lastName: p.lastName, passport: p.passport, dob: p.dob })),
-    contact: x.contact || { email: '', phone: '' },
-    payment: x.payment || 'card',
+function Leg({ leg, title }: { leg: BookingLegView; title: string }) {
+  const { tr, lang, pick, date } = useI18n();
+  const airports = useAirports();
+  const city = (c: string) => { const a = airports.find((x) => x.code === c); return a ? pick(a, 'city') : c; };
+  const stops = leg.stops ?? 0;
+  return (
+    <div className="sum-leg">
+      <span className="muted small row" style={{ gap: '.35rem' }}><Plane size={14} />{title}</span>
+      <b>{city(leg.from)} {lang === 'ar' ? '←' : '→'} {city(leg.to)}</b>
+      <span className="muted small">{date(leg.departDate, 'long')} · <span className="num ltr">{time(leg.departAt)}–{time(leg.arriveAt)}</span></span>
+      <span className="muted small">{leg.airline} {leg.flightNumbers.join(', ')} {dur(leg.durationMinutes, lang) && `· ${dur(leg.durationMinutes, lang)}`} · {stops === 0 ? tr('مباشرة', 'Direct') : `${stops} ${tr('توقف', stops === 1 ? 'stop' : 'stops')}${leg.via.length ? ` (${leg.via.join(', ')})` : ''}`}</span>
+    </div>
+  );
+}
+
+function BookingDetails({ b }: { b: BookingView }) {
+  const { tr, money } = useI18n();
+  const st = STATUS(tr)[b.status];
+  const label = { adult: tr('بالغ', 'Adult'), child: tr('طفل', 'Child'), infant: tr('رضيع', 'Infant') };
+  const pay: Record<string, string> = {
+    office: tr('الدفع في المكتب', 'Pay at our office'), bank: tr('تحويل مصرفي', 'Bank transfer'), zaincash: 'ZainCash', qicard: 'Qi Card', fastpay: 'FastPay', wallet: tr('محفظة الوكالة', 'Agency wallet'),
   };
+  return (
+    <div className="panel panel-pad stack">
+      <div className="row between wrap"><div><div className="muted small">{tr('رقم الحجز', 'Booking reference')}</div><b className="ref ltr">{b.ref}</b></div><span className={`badge ${st[0]}`}>{st[1]}</span></div>
+      <Leg leg={b.outbound} title={b.inbound ? tr('الذهاب', 'Outbound') : tr('الرحلة', 'Flight')} />
+      {b.inbound && <Leg leg={b.inbound} title={tr('العودة', 'Return')} />}
+      <div>
+        <div className="muted small">{tr('المسافرون', 'Travelers')}</div>
+        {b.passengers.map((p, i) => <div key={i}>{p.title} {p.firstName} {p.lastName} <span className="muted small">· {label[p.type]} · <span className="ltr">{p.passport}</span></span></div>)}
+      </div>
+      <div className="row between"><span className="muted">{tr('طريقة الدفع', 'Payment')}</span><span>{pay[b.payment] ?? b.payment}</span></div>
+      <div className="row between"><span className="muted">{tr('الإجمالي', 'Total')}</span><b className="num">{money(b.total)}</b></div>
+      {b.infantsNotPriced && <div className="alert alert-info">{tr('أسعار الرضّع غير مشمولة في الإجمالي؛ سيؤكّدها فريقنا معك.', 'Infant fares are not included in the total; our team will confirm them with you.')}</div>}
+    </div>
+  );
 }
 
 export default function BookingPage() {
   const { ref = '' } = useParams();
-  const [sp] = useSearchParams();
-  const { tr } = useI18n();
-  const local = loadReceipt(ref);
+  const [sp, setSp] = useSearchParams();
+  const { tr, err } = useI18n();
   const email = sp.get('email') ?? '';
-  const { data, error } = useAsync(async () => {
+  const [typed, setTyped] = useState('');
+  const local = loadReceipt(ref);
+  const { data, error, loading } = useAsync<BookingView | null>(async () => {
     if (local) return local;
-    // Prefer Fly4all real booking lookup (public by ref).
-    try { return fromFly4all(await getFly4allBooking(ref)); } catch { /* fall back */ }
-    return api.get<Booking>(`/bookings/track?${qs({ ref, email })}`);
+    try { return await trackBooking(ref, email || undefined); }
+    catch (e) { if (e instanceof ApiError && e.status === 404 && !email) return null; throw e; }
   }, [ref, email]);
+
   const b = data;
+  const just = !!local;
   return (
     <div className="page"><div className="container" style={{ maxWidth: 680, paddingBlock: '2rem' }}>
-      {error && <div className="alert alert-err">{tr('لم نجد هذا الحجز.', 'We could not find this booking.')} <Link to="/account/bookings" className="link-more">{tr('تتبّع حجز', 'Track a booking')}</Link></div>}
+      {error && <div className="alert alert-err">{err(error)} <Link to="/account/bookings" className="link-more">{tr('تتبّع حجز', 'Track a booking')}</Link></div>}
+      {!loading && !error && !b && (
+        <form className="panel panel-pad stack" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) setSp({ email: typed.trim() }); }}>
+          <h2>{tr('أدخل بريدك لعرض الحجز', 'Enter your email to view this booking')}</h2>
+          <p className="muted small">{tr('نستخدم البريد الذي حجزت به للتحقق من هويتك.', 'We use the email you booked with to verify it is you.')}</p>
+          <div className="field"><label htmlFor="bem">{tr('البريد الإلكتروني', 'Email')}</label><input id="bem" type="email" dir="ltr" value={typed} onChange={(e) => setTyped(e.target.value)} /></div>
+          <button className="btn btn-primary">{tr('عرض الحجز', 'View booking')}</button>
+        </form>
+      )}
       {b && (
         <div className="stack">
           <div className="receipt-head">
-            {b.status === 'confirmed' ? <CheckCircle2 size={40} color="var(--ok)" /> : b.status === 'pending' ? <Clock size={40} color="var(--warn)" /> : <XCircle size={40} color="var(--danger)" />}
-            <h1>{b.status === 'confirmed' ? tr('تم تأكيد حجزك', 'Your booking is confirmed') : b.status === 'pending' ? tr('تم استلام حجزك', 'Booking received') : tr('هذا الحجز ملغى', 'This booking is cancelled')}</h1>
-            <p className="muted">{tr(`أرسلنا التفاصيل إلى ${b.contact.email}`, `We sent the details to ${b.contact.email}`)}</p>
+            {b.status === 'cancelled' ? <XCircle size={40} color="var(--danger)" /> : b.status === 'ticketed' ? <Ticket size={40} color="var(--ok)" /> : <CheckCircle2 size={40} color="var(--ok)" />}
+            <h1>{b.status === 'cancelled' ? tr('هذا الحجز ملغى', 'This booking is cancelled') : b.status === 'ticketed' ? tr('صدرت تذاكرك', 'Your tickets are issued') : tr('تم تأكيد حجزك', 'Your booking is confirmed')}</h1>
+            {b.status === 'confirmed' && <p className="muted">{just ? tr(`احتفظ برقم الحجز. سيتصل بك فريقنا على ${b.contact.phone} لترتيب الدفع وإصدار التذاكر.`, `Keep your reference. Our team will call ${b.contact.phone} to arrange payment and issue your tickets.`) : tr('سيتواصل معك فريقنا لترتيب الدفع وإصدار التذاكر.', 'Our team will contact you to arrange payment and issue your tickets.')}</p>}
           </div>
-          <BookingCard b={b} />
-          {b.status === 'pending' && <div className="alert alert-warn">{tr('ادفع في أحد مكاتبنا خلال 24 ساعة ليتأكد الحجز.', 'Pay at one of our offices within 24 hours to confirm the booking.')}</div>}
+          <BookingDetails b={b} />
+          <p className="muted small">{tr('يمكنك متابعة هذا الحجز في أي وقت برقم الحجز وبريدك الإلكتروني.', 'You can follow this booking anytime with the reference and your email.')}</p>
           <div className="row wrap"><button className="btn btn-outline" onClick={() => window.print()}><Printer size={18} />{tr('طباعة', 'Print')}</button><Link to="/" className="btn btn-primary">{tr('الرئيسية', 'Home')}</Link></div>
         </div>
       )}

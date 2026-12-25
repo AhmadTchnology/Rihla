@@ -1,139 +1,185 @@
-import type { Fly4allOffer } from '../scrapers/fly4all/types';
+import nodemailer, { type Transporter } from 'nodemailer';
+import type { BookingRecord, OfferSnapshot } from '../db/fly4allBookings';
 
-type Passenger = { title: string; firstName: string; lastName: string; dob?: string; passport?: string; nationality?: string };
-type Contact = { name: string; email: string; phone: string };
+/**
+ * Booking notifications. Two delivery channels, tried in this order:
+ *   1. SMTP (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM) - sends the admin and customer emails directly.
+ *   2. n8n webhook (N8N_BOOKING_WEBHOOK_URL) - the workflow in /n8n sends the emails.
+ * Failures never fail a booking; the retry worker (see fly4allScheduler) re-sends until the admin copy is delivered.
+ */
 
-export interface BookingEmailInput {
-  reference: string;
-  status: string;
-  createdAt: string | Date;
-  offer: Fly4allOffer & { departDate?: string };
-  passengers: Passenger[];
-  contact: Contact;
-  basePrice: number;
-  markupPercent: number;
-  finalPrice: number;
-  currency: string;
-  payment: string;
+export interface MailResult { adminSent: boolean; customerSent: boolean; error: string | null }
+
+const ADMIN_TO = () => process.env.ADMIN_NOTIFY_EMAIL ?? '';
+const FROM = () => process.env.MAIL_FROM || process.env.SMTP_USER || 'Rihla <no-reply@rihla.local>';
+
+export const emailChannel = (): 'smtp' | 'n8n' | 'none' =>
+  process.env.SMTP_HOST ? 'smtp' : process.env.N8N_BOOKING_WEBHOOK_URL ? 'n8n' : 'none';
+
+let transport: Transporter | null = null;
+function smtp(): Transporter {
+  transport ??= nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT ?? 587),
+    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : Number(process.env.SMTP_PORT ?? 587) === 465,
+    auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS ?? '' } : undefined,
+    connectionTimeout: 10_000,
+    socketTimeout: 20_000,
+  });
+  return transport;
 }
 
-function fmtMoney(n: number, currency: string) {
-  return `${currency} ${Number(n).toFixed(2)}`;
+export const esc = (s: unknown): string =>
+  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+const usd = (n: number, cur = 'USD') => `${cur} ${Number(n).toFixed(2)}`;
+const when = (iso?: string | null) => (iso ? iso.replace('T', ' ').slice(0, 16) : '-');
+
+function flightBlock(o: OfferSnapshot, label: string): string {
+  const row = (k: string, v: string) => `<tr><td style="padding:3px 12px 3px 0"><b>${esc(k)}</b></td><td>${v}</td></tr>`;
+  return `<h3 style="margin:18px 0 6px">${esc(label)}</h3><table cellpadding="0" cellspacing="0">
+    ${row('Route', `${esc(o.from)} → ${esc(o.to)}${o.via?.length ? ` (via ${esc(o.via.join(', '))})` : ''}`)}
+    ${row('Date', esc(o.departDate))}
+    ${row('Airline', esc(o.airline || '-'))}
+    ${row('Flight numbers', esc(o.flightNumbers?.join(', ') || '-'))}
+    ${row('Departure', esc(when(o.departAt)))}
+    ${row('Arrival', esc(when(o.arriveAt)))}
+    ${row('Stops', esc(o.stops ?? '-'))}
+    ${row('Fly4all link', `<a href="${esc(o.deepLink)}">${esc(o.deepLink)}</a>`)}
+    ${row('Offer ID', esc(o.id))}
+  </table>`;
 }
 
-function esc(s: unknown) {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function renderAdmin(input: BookingEmailInput) {
-  const o = input.offer;
-  const pax = input.passengers
-    .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.title)} ${esc(p.firstName)} ${esc(p.lastName)}</td><td>${esc(p.dob || '-')}</td><td>${esc(p.passport || '-')}</td><td>${esc(p.nationality || '-')}</td></tr>`)
+function paxRows(b: BookingRecord): string {
+  return b.passengers
+    .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.type)}</td><td>${esc(p.title)} ${esc(p.firstName)} ${esc(p.lastName)}</td><td>${esc(p.dob || '-')}</td><td>${esc(p.passport || '-')}</td><td>${esc(p.passportExpiry || '-')}</td><td>${esc(p.nationality || '-')}</td></tr>`)
     .join('');
+}
+
+export function renderAdmin(b: BookingRecord): string {
+  const o = b.offer;
+  const paying = b.pax.adults + b.pax.children;
+  const infantNote = b.pax.infants
+    ? `<p style="background:#fff7ed;border:1px solid #fdba74;padding:8px 12px"><b>${b.pax.infants} infant(s)</b> travel on this booking. Infant fares are NOT included in the customer total: quote and collect them separately.</p>`
+    : '';
+  const walletNote = b.walletCharged > 0 ? `<p><b>Paid from agency wallet:</b> ${esc(usd(b.walletCharged, b.currency))} (already deducted).</p>` : '';
   return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#1f2a37;line-height:1.5">
-  <h2 style="margin:0 0 8px">New Fly4all booking — manual ticketing required</h2>
-  <p style="margin:0 0 16px;color:#6b7280">Reference <b>${esc(input.reference)}</b> · ${esc(String(input.createdAt))}</p>
-  <h3>Flight (book this manually on Fly4all)</h3>
-  <table cellpadding="6" cellspacing="0" style="border-collapse:collapse">
-    <tr><td><b>Route</b></td><td>${esc(o.from)} → ${esc(o.to)}</td></tr>
-    <tr><td><b>Date</b></td><td>${esc((o as any).departDate || (o.departAt || '').slice(0, 10) || '-')}</td></tr>
-    <tr><td><b>Airline</b></td><td>${esc(o.airline || '-')}</td></tr>
-    <tr><td><b>Flight numbers</b></td><td>${esc((o.flightNumbers || []).join(', ') || '-')}</td></tr>
-    <tr><td><b>Departure</b></td><td>${esc(o.departAt || '-')}</td></tr>
-    <tr><td><b>Arrival</b></td><td>${esc(o.arriveAt || '-')}</td></tr>
-    <tr><td><b>Stops</b></td><td>${esc(o.stops ?? '-')}</td></tr>
-    <tr><td><b>Fly4all deep link</b></td><td><a href="${esc(o.deepLink)}">${esc(o.deepLink)}</a></td></tr>
-    <tr><td><b>Offer ID</b></td><td>${esc(o.id)}</td></tr>
+  <h2 style="margin:0 0 8px">New Rihla booking: manual ticketing required</h2>
+  <p style="margin:0 0 4px;color:#6b7280">Reference <b>${esc(b.reference)}</b> · ${esc(b.createdAt)}</p>
+  <p style="margin:0 0 12px;color:#6b7280">${b.pax.adults} adult · ${b.pax.children} child · ${b.pax.infants} infant · payment: ${esc(b.payment)}</p>
+  ${infantNote}${walletNote}
+  ${flightBlock(o, o.inbound ? 'Outbound flight' : 'Flight (book this on Fly4all)')}
+  ${o.inbound ? flightBlock(o.inbound, 'Return flight') : ''}
+  <h3 style="margin:18px 0 6px">Pricing</h3>
+  <table cellpadding="4" cellspacing="0">
+    <tr><td><b>Fly4all fare (${paying} paying traveler${paying === 1 ? '' : 's'})</b></td><td>${esc(usd(b.basePrice, b.currency))}</td></tr>
+    <tr><td><b>Rihla markup</b></td><td>${esc(b.markupPercent)}%</td></tr>
+    <tr><td><b>Public price</b></td><td>${esc(usd(b.publicPrice, b.currency))}</td></tr>
+    <tr><td><b>Charged to customer</b></td><td><b>${esc(usd(b.finalPrice, b.currency))}</b></td></tr>
+    <tr><td><b>Your margin</b></td><td>${esc(usd(b.finalPrice - b.basePrice, b.currency))}</td></tr>
   </table>
-  <h3>Pricing</h3>
-  <table cellpadding="6" cellspacing="0" style="border-collapse:collapse">
-    <tr><td><b>Base price (Fly4all, raw)</b></td><td>${esc(fmtMoney(input.basePrice, input.currency))}</td></tr>
-    <tr><td><b>Markup applied</b></td><td>${esc(String(input.markupPercent))}%</td></tr>
-    <tr><td><b>Final customer price</b></td><td><b>${esc(fmtMoney(input.finalPrice, input.currency))}</b></td></tr>
-    <tr><td><b>Payment method</b></td><td>${esc(input.payment)}</td></tr>
+  <h3 style="margin:18px 0 6px">Passengers</h3>
+  <table cellpadding="5" cellspacing="0" border="1" style="border-collapse:collapse;border-color:#e5e7eb">
+    <tr style="background:#f9fafb"><th>#</th><th>Type</th><th>Name</th><th>DOB</th><th>Passport</th><th>Expiry</th><th>Nationality</th></tr>${paxRows(b)}
   </table>
-  <h3>Passengers</h3>
-  <table cellpadding="6" cellspacing="0" border="1" style="border-collapse:collapse;border-color:#e5e7eb">
-    <tr style="background:#f9fafb"><th>#</th><th>Name</th><th>DOB</th><th>Passport</th><th>Nationality</th></tr>${pax}
-  </table>
-  <h3>Contact</h3>
-  <table cellpadding="6" cellspacing="0" style="border-collapse:collapse">
-    <tr><td><b>Name</b></td><td>${esc(input.contact.name)}</td></tr>
-    <tr><td><b>Email</b></td><td>${esc(input.contact.email)}</td></tr>
-    <tr><td><b>Phone</b></td><td>${esc(input.contact.phone)}</td></tr>
-  </table>
-  <p style="margin-top:18px;color:#6b7280;font-size:12px">Action: book this itinerary manually on Fly4all using the details above, then mark the booking as ticketed in the Rihla admin.</p>
+  <h3 style="margin:18px 0 6px">Contact</h3>
+  <p>${esc(b.contact.name)}<br>${esc(b.contact.email)}<br>${esc(b.contact.phone)}</p>
+  <p style="margin-top:18px;color:#6b7280;font-size:12px">Book this itinerary on Fly4all with the details above (re-check the fare first), then mark the booking as ticketed in the Rihla admin.</p>
 </body></html>`;
 }
 
-function renderCustomer(input: BookingEmailInput) {
-  const o = input.offer;
+export function renderCustomer(b: BookingRecord): string {
+  const o = b.offer;
+  const leg = (x: OfferSnapshot, label: string) =>
+    `<p style="margin:4px 0"><b>${esc(label)}</b> ${esc(x.from)} → ${esc(x.to)} · ${esc(x.departDate)} · ${esc(x.airline || 'Flight')} ${esc(x.flightNumbers?.join(', ') || '')}<br><span style="color:#6b7280">${esc(when(x.departAt))} → ${esc(when(x.arriveAt))}</span></p>`;
   return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#1f2a37;line-height:1.5">
   <h2 style="margin:0 0 8px">Your Rihla booking is confirmed</h2>
-  <p>Reference: <b>${esc(input.reference)}</b></p>
-  <p>${esc(o.from)} → ${esc(o.to)} · ${esc((o as any).departDate || (o.departAt || '').slice(0, 10) || '')} · ${esc(o.airline || 'Flight')}</p>
-  <p><b>Total:</b> ${esc(fmtMoney(input.finalPrice, input.currency))}</p>
-  <p>We’ll issue your ticket and contact you if we need anything else.</p>
+  <p>Reference: <b style="font-size:18px">${esc(b.reference)}</b></p>
+  ${leg(o, o.inbound ? 'Outbound' : 'Flight')}${o.inbound ? leg(o.inbound as OfferSnapshot, 'Return') : ''}
+  <p><b>Travelers:</b> ${esc(b.passengers.map((p) => `${p.firstName} ${p.lastName}`).join(', '))}</p>
+  <p><b>Total:</b> ${esc(usd(b.finalPrice, b.currency))}</p>
+  <p>Our team will contact you on ${esc(b.contact.phone)} to arrange payment and issue your e-ticket. You can follow your booking anytime with your reference and this email address.</p>
   <p style="color:#6b7280;font-size:12px">Rihla</p>
 </body></html>`;
 }
 
-/**
- * Sends booking notification to an n8n webhook. The n8n workflow is responsible
- * for emailing the admin (manual booking) and the customer (confirmation).
- * We never fail the booking if the webhook fails.
- */
-export async function sendBookingEmails(input: BookingEmailInput): Promise<{ adminSent: boolean; customerSent: boolean; error: string | null }> {
-  const url = process.env.N8N_BOOKING_WEBHOOK_URL;
-  if (!url) {
-    return { adminSent: false, customerSent: false, error: 'N8N_BOOKING_WEBHOOK_URL not configured' };
-  }
+const subjectAdmin = (b: BookingRecord) => `[Rihla] Manual booking required ${b.reference} ${b.offer.from}-${b.offer.to}`;
+const subjectCustomer = (b: BookingRecord) => `Rihla booking confirmed: ${b.reference}`;
 
+async function viaWebhook(b: BookingRecord): Promise<MailResult> {
+  const url = process.env.N8N_BOOKING_WEBHOOK_URL!;
   const payload = {
     type: 'fly4all.booking.created',
-    reference: input.reference,
-    status: input.status,
-    createdAt: input.createdAt,
-    offer: input.offer,
-    passengers: input.passengers,
-    contact: input.contact,
-    pricing: {
-      basePrice: input.basePrice,
-      markupPercent: input.markupPercent,
-      finalPrice: input.finalPrice,
-      currency: input.currency,
-    },
-    payment: input.payment,
-    // Convenience fields for the n8n workflow / email nodes
-    adminNotifyEmail: process.env.ADMIN_NOTIFY_EMAIL || '',
-    customerEmail: input.contact.email,
-    subjectAdmin: `[Rihla] Manual booking required ${input.reference} ${input.offer.from}-${input.offer.to}`,
-    subjectCustomer: `Rihla booking confirmed — ${input.reference}`,
-    htmlAdmin: renderAdmin(input),
-    htmlCustomer: renderCustomer(input),
+    reference: b.reference, status: b.status, createdAt: b.createdAt,
+    offer: b.offer, passengers: b.passengers, contact: b.contact, passengerCounts: b.pax,
+    pricing: { basePrice: b.basePrice, markupPercent: b.markupPercent, publicPrice: b.publicPrice, finalPrice: b.finalPrice, currency: b.currency },
+    payment: b.payment,
+    adminNotifyEmail: ADMIN_TO(), customerEmail: b.contact.email,
+    subjectAdmin: subjectAdmin(b), subjectCustomer: subjectCustomer(b),
+    htmlAdmin: renderAdmin(b), htmlCustomer: renderCustomer(b),
   };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(process.env.N8N_WEBHOOK_SECRET ? { 'x-rihla-secret': process.env.N8N_WEBHOOK_SECRET } : {}) },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`Webhook ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`);
+  return { adminSent: true, customerSent: true, error: null };
+}
 
+async function viaSmtp(b: BookingRecord, sendCustomer: boolean): Promise<MailResult> {
+  const to = ADMIN_TO();
+  if (!to) throw new Error('ADMIN_NOTIFY_EMAIL is not set');
+  const t = smtp();
+  await t.sendMail({ from: FROM(), to, replyTo: b.contact.email, subject: subjectAdmin(b), html: renderAdmin(b) });
+  let customerSent = false;
+  if (sendCustomer) {
+    try {
+      await t.sendMail({ from: FROM(), to: b.contact.email, subject: subjectCustomer(b), html: renderCustomer(b) });
+      customerSent = true;
+    } catch (e) {
+      console.error('[mail] customer email failed:', e instanceof Error ? e.message : e);
+    }
+  }
+  return { adminSent: true, customerSent, error: null };
+}
+
+/** Deliver the admin (and customer) email for a booking. Never throws. */
+export async function sendBookingEmails(b: BookingRecord): Promise<MailResult> {
+  const channel = emailChannel();
+  if (channel === 'none') {
+    return { adminSent: false, customerSent: false, error: 'No email channel configured (set SMTP_HOST or N8N_BOOKING_WEBHOOK_URL)' };
+  }
   try {
+    return channel === 'smtp' ? await viaSmtp(b, !b.customerEmailSentAt) : await viaWebhook(b);
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    console.error(`[mail] ${channel} delivery failed for ${b.reference}:`, error);
+    return { adminSent: false, customerSent: false, error };
+  }
+}
+
+/** Plain operational notice to the admin (cancellations, top-up requests). Best effort. */
+export async function sendAdminNotice(subject: string, html: string): Promise<boolean> {
+  try {
+    const to = ADMIN_TO();
+    if (!to) return false;
+    if (process.env.SMTP_HOST) {
+      await smtp().sendMail({ from: FROM(), to, subject, html });
+      return true;
+    }
+    const url = process.env.N8N_BOOKING_WEBHOOK_URL;
+    if (!url) return false;
     const res = await fetch(url, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(process.env.N8N_WEBHOOK_SECRET ? { 'x-rihla-secret': process.env.N8N_WEBHOOK_SECRET } : {}),
-      },
-      body: JSON.stringify(payload),
+      headers: { 'content-type': 'application/json', ...(process.env.N8N_WEBHOOK_SECRET ? { 'x-rihla-secret': process.env.N8N_WEBHOOK_SECRET } : {}) },
+      body: JSON.stringify({ type: 'rihla.admin.notice', adminNotifyEmail: to, subjectAdmin: subject, htmlAdmin: html }),
       signal: AbortSignal.timeout(15_000),
     });
-    const text = await res.text().catch(() => '');
-    if (!res.ok) {
-      const msg = `Webhook ${res.status}: ${text.slice(0, 300)}`;
-      console.error('[mail] n8n webhook failed:', msg);
-      return { adminSent: false, customerSent: false, error: msg };
-    }
-    // Webhook accepted -> n8n workflow handles actual email delivery.
-    return { adminSent: true, customerSent: true, error: null };
-  } catch (e: any) {
-    const msg = e?.message || String(e);
-    console.error('[mail] n8n webhook error:', msg);
-    return { adminSent: false, customerSent: false, error: msg };
+    return res.ok;
+  } catch (e) {
+    console.error('[mail] admin notice failed:', e instanceof Error ? e.message : e);
+    return false;
   }
 }

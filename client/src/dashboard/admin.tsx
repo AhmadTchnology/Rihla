@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check } from 'lucide-react';
+import { Check, AlertTriangle } from 'lucide-react';
 import { api, useAsync } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Modal, useToast } from '../components/ui';
 import { BookingsTable, PageTitle, Stat, TxTable } from './shared';
+import { Link } from 'react-router-dom';
 import type { Agency, Booking, User, WalletTx } from '../lib/types';
 
 interface Overview {
-  totals: { bookings: number; revenue: number; activeAgencies: number; pendingAgencies: number; openRequests: number };
+  totals: { bookings: number; revenue: number; activeAgencies: number; pendingAgencies: number; openRequests: number; pendingTopups: number; unsentEmails: number };
   days: { date: string; bookings: number; revenue: number }[]; recent: Booking[]; pending: Agency[];
 }
 
@@ -23,6 +24,12 @@ export function AdminOverview() {
   return (
     <>
       <PageTitle title={tr('نظرة عامة', 'Overview')} />
+      {data.totals.unsentEmails > 0 && (
+        <div className="alert alert-err" role="alert" style={{ marginBottom: '1rem' }}><AlertTriangle size={16} style={{ verticalAlign: '-3px' }} /> {tr(`${data.totals.unsentEmails} حجز لم يصلك إشعاره بالبريد. افتح الحجوزات وأعد الإرسال، وتحقق من إعدادات البريد.`, `${data.totals.unsentEmails} booking(s) have not been emailed to you yet. Open Bookings to resend, and check the email settings.`)} <Link className="link-more" to="/admin/bookings">{tr('الحجوزات', 'Bookings')}</Link></div>
+      )}
+      {data.totals.pendingTopups > 0 && (
+        <div className="alert alert-warn" style={{ marginBottom: '1rem' }}>{tr(`${data.totals.pendingTopups} طلب شحن محفظة بانتظار التأكيد.`, `${data.totals.pendingTopups} wallet top-up request(s) waiting for confirmation.`)} <Link className="link-more" to="/admin/agencies">{tr('الوكالات', 'Agencies')}</Link></div>
+      )}
       <div className="stats">
         <Stat label={tr('الحجوزات', 'Bookings')} value={data.totals.bookings} />
         <Stat label={tr('الإيرادات', 'Revenue')} value={money(data.totals.revenue)} />
@@ -59,7 +66,7 @@ export function AdminOverview() {
 export function AdminPricing() {
   const { tr, money, err } = useI18n();
   const { toast } = useToast();
-  const [s, setS] = useState({ flightsAdjustPct: 0, hotelsAdjustPct: 0 });
+  const [s, setS] = useState({ flightsAdjustPct: 0, hotelsAdjustPct: 0, usdToIqd: 1310 });
   const [busy, setBusy] = useState(false);
   const { data: agencies } = useAsync(() => api.get<Agency[]>('/admin/agencies'), []);
   useEffect(() => { void api.get<typeof s>('/admin/pricing').then(setS); }, []);
@@ -84,7 +91,12 @@ export function AdminPricing() {
     <>
       <PageTitle title={tr('التسعير', 'Pricing')} action={<button className="btn btn-primary" onClick={save} disabled={busy}>{tr('حفظ', 'Save')}</button>} />
       <p className="muted" style={{ marginBottom: '1rem', maxWidth: '64ch' }}>{tr('التعديل يُطبَّق على سعر المزوّد قبل عرضه. خصم كل وكالة يُحسب بعد ذلك على السعر العام.', 'The adjustment applies to the provider price before it is shown. Each agency discount is then taken off the public price.')}</p>
-      <div className="dash-cols">{row(tr('أسعار الطيران', 'Flight prices'), 'flightsAdjustPct')}{row(tr('أسعار الفنادق', 'Hotel prices'), 'hotelsAdjustPct')}</div>
+      <div className="dash-cols">{row(tr('أسعار الطيران', 'Flight prices'), 'flightsAdjustPct')}{row(tr('أسعار الفنادق (قريباً)', 'Hotel prices (coming soon)'), 'hotelsAdjustPct')}</div>
+      <section className="panel panel-pad stack" style={{ marginTop: '1rem' }}>
+        <h3>{tr('سعر الدولار بالدينار العراقي', 'USD to IQD rate')}</h3>
+        <div className="field" style={{ maxWidth: 220 }}><label htmlFor="iqd">{tr('1 دولار =', '1 USD =')}</label><input id="iqd" type="number" min={500} max={5000} step={5} value={s.usdToIqd} onChange={(e) => setS({ ...s, usdToIqd: Number(e.target.value) })} /></div>
+        <p className="muted small">{tr('يُستخدم لعرض الأسعار بالدينار فقط. المبلغ المحاسَب عليه بالدولار.', 'Used only to display prices in dinars. The amount charged is in USD.')}</p>
+      </section>
       <section className="panel" style={{ marginTop: '1rem' }}>
         <div className="panel-pad"><h3>{tr('معاينة: سعر مزوّد 100$', 'Preview: a $100 provider price')}</h3></div>
         <div className="tbl-wrap"><table className="tbl">
@@ -97,7 +109,63 @@ export function AdminPricing() {
           </tbody>
         </table></div>
       </section>
+      <FareData />
     </>
+  );
+}
+
+interface FareStatus {
+  live: boolean; schedule: boolean; emailChannel: 'smtp' | 'n8n' | 'none'; adminNotifyEmail: boolean; unsentBookingEmails: number;
+  recentRuns: Array<{ route: string; depart_date: string | null; status: string; offers_count: number; total_flights: number | null; complete: boolean | null; error: string | null; started_at: string }>;
+}
+interface WatchRoute { from: string; to: string; daysAhead: number[]; active: boolean }
+
+function FareData() {
+  const { tr, err } = useI18n();
+  const { toast } = useToast();
+  const { data: st } = useAsync(() => api.get<FareStatus>('/fly4all/status'), []);
+  const { data: routes, reload } = useAsync(() => api.get<{ routes: WatchRoute[] }>('/fly4all/watch-routes'), []);
+  const [f, setF] = useState({ from: 'BGW', to: 'IST', days: '14,30,60' });
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); reload(); } catch (x) { toast(err(x), true); } };
+  const ok = (b: boolean, good: string, bad: string) => <span className={`badge ${b ? 'badge-ok' : 'badge-danger'}`}>{b ? good : bad}</span>;
+  return (
+    <section className="panel panel-pad stack" style={{ marginTop: '1rem' }}>
+      <h3>{tr('بيانات الأسعار والإشعارات', 'Fare data and notifications')}</h3>
+      {st && (
+        <div className="row wrap" style={{ gap: '.5rem' }}>
+          {ok(st.live, tr('بحث مباشر: يعمل', 'Live search: on'), tr('بحث مباشر: متوقف', 'Live search: off'))}
+          {ok(st.schedule, tr('تحديث مجدول: يعمل', 'Scheduled refresh: on'), tr('تحديث مجدول: متوقف', 'Scheduled refresh: off'))}
+          {ok(st.emailChannel !== 'none' && st.adminNotifyEmail, tr('إشعارات البريد: جاهزة', 'Email alerts: ready'), tr('إشعارات البريد: غير مضبوطة', 'Email alerts: not configured'))}
+        </div>
+      )}
+      {st && st.emailChannel === 'none' && <div className="alert alert-err">{tr('لن تصلك إيميلات الحجوزات. اضبط SMTP_HOST أو N8N_BOOKING_WEBHOOK_URL مع ADMIN_NOTIFY_EMAIL على الخادم.', 'You will NOT receive booking emails. Set SMTP_HOST or N8N_BOOKING_WEBHOOK_URL together with ADMIN_NOTIFY_EMAIL on the server.')}</div>}
+      <h4>{tr('المسارات التي تُحدَّث تلقائياً', 'Routes refreshed automatically')}</h4>
+      <div className="tbl-wrap"><table className="tbl"><tbody>
+        {(routes?.routes ?? []).map((r) => (
+          <tr key={`${r.from}${r.to}`}><td><b className="ltr">{r.from} → {r.to}</b></td><td className="small">{tr('بعد', 'in')} {r.daysAhead.join(', ')} {tr('يوم', 'days')}</td>
+            <td><button className="btn btn-outline btn-sm" onClick={() => act(() => api.patch(`/fly4all/watch-routes/${r.from}/${r.to}`, { active: !r.active }))}>{r.active ? tr('إيقاف', 'Pause') : tr('تشغيل', 'Resume')}</button>{' '}
+              <button className="btn btn-ghost btn-sm" onClick={() => act(() => api.del(`/fly4all/watch-routes/${r.from}/${r.to}`))}>{tr('حذف', 'Remove')}</button></td></tr>
+        ))}
+        {!routes?.routes.length && <tr><td className="muted">{tr('لا توجد مسارات.', 'No routes yet.')}</td></tr>}
+      </tbody></table></div>
+      <form className="row wrap" style={{ alignItems: 'flex-end' }} onSubmit={(e: FormEvent) => { e.preventDefault(); void act(() => api.post('/fly4all/watch-routes', { from: f.from.toUpperCase(), to: f.to.toUpperCase(), daysAhead: f.days.split(',').map((x) => Number(x.trim())).filter(Boolean) })); }}>
+        <div className="field" style={{ width: 90 }}><label htmlFor="wf">{tr('من', 'From')}</label><input id="wf" dir="ltr" maxLength={3} value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></div>
+        <div className="field" style={{ width: 90 }}><label htmlFor="wt">{tr('إلى', 'To')}</label><input id="wt" dir="ltr" maxLength={3} value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></div>
+        <div className="field grow"><label htmlFor="wd">{tr('بعد كم يوم', 'Days ahead')}</label><input id="wd" dir="ltr" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></div>
+        <button className="btn btn-outline">{tr('إضافة مسار', 'Add route')}</button>
+      </form>
+      {!!st?.recentRuns.length && (
+        <>
+          <h4>{tr('آخر عمليات الجلب', 'Latest fare fetches')}</h4>
+          <div className="tbl-wrap"><table className="tbl"><tbody>
+            {st.recentRuns.slice(0, 10).map((r, i) => (
+              <tr key={i}><td className="ltr small">{r.route} · {r.depart_date}</td><td><span className={`badge ${r.status === 'ok' ? 'badge-ok' : 'badge-danger'}`}>{r.status}</span></td>
+                <td className="small">{r.offers_count}{r.total_flights != null && r.total_flights !== r.offers_count ? ` / ${r.total_flights}` : ''} {tr('رحلة', 'flights')}{r.complete === false ? ` · ${tr('جزئي', 'partial')}` : ''}</td><td className="small muted">{r.error ?? ''}</td></tr>
+            ))}
+          </tbody></table></div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -124,6 +192,7 @@ export function AdminAgencies() {
         </tbody>
       </table></div></section>
 
+      <Topups onChange={reload} />
       {edit && <AgencyEditor key={edit.id} agency={edit} onClose={() => { setEdit(null); reload(); }} />}
       {create && <CreateAgency onClose={() => setCreate(false)} onDone={(email, pw) => { setCreate(false); setCreds({ email, pw }); reload(); }} err={err} toast={toast} />}
       {creds && (
@@ -133,6 +202,28 @@ export function AdminAgencies() {
         </Modal>
       )}
     </>
+  );
+}
+
+interface Topup { id: string; agencyName?: string; amount: number; method: string; reference: string; createdAt: string }
+
+function Topups({ onChange }: { onChange: () => void }) {
+  const { tr, money, date, err } = useI18n();
+  const { toast } = useToast();
+  const { data, reload } = useAsync(() => api.get<Topup[]>('/admin/topups?status=pending'), []);
+  if (!data?.length) return null;
+  const act = async (id: string, action: 'approve' | 'reject') => {
+    if (action === 'approve' && !window.confirm(tr('هل وصل المبلغ فعلاً؟ سيُضاف إلى المحفظة فوراً.', 'Did the money really arrive? It will be added to the wallet immediately.'))) return;
+    try { await api.post(`/admin/topups/${id}/${action}`); toast(action === 'approve' ? tr('تمت الموافقة وأُضيف الرصيد', 'Approved and credited') : tr('تم الرفض', 'Rejected')); reload(); onChange(); } catch (x) { toast(err(x), true); }
+  };
+  return (
+    <section className="panel" style={{ marginTop: '1rem' }}>
+      <div className="panel-pad"><h3>{tr('طلبات شحن المحفظة', 'Wallet top-up requests')}</h3></div>
+      <div className="tbl-wrap"><table className="tbl"><tbody>{data.map((t) => (
+        <tr key={t.id}><td><b>{t.agencyName}</b></td><td className="num"><b>{money(t.amount)}</b></td><td>{t.method}</td><td className="ltr small">{t.reference}</td><td className="small">{date(t.createdAt.slice(0, 10))}</td>
+          <td style={{ textAlign: 'end' }}><button className="btn btn-primary btn-sm" onClick={() => act(t.id, 'approve')}>{tr('تأكيد وإضافة', 'Confirm & credit')}</button>{' '}<button className="btn btn-outline btn-sm" onClick={() => act(t.id, 'reject')}>{tr('رفض', 'Reject')}</button></td></tr>
+      ))}</tbody></table></div>
+    </section>
   );
 }
 
@@ -197,64 +288,75 @@ function CreateAgency({ onClose, onDone, err, toast }: { onClose: () => void; on
   );
 }
 
-type Fly4allBooking = {
-  reference: string; status: 'confirmed' | 'ticketed' | 'cancelled'; offer_id: string;
-  base_price: number; markup_percent: number; final_price: number; currency: string;
-  contact_name: string; contact_email: string; contact_phone: string;
-  passengers: Array<{ firstName: string; lastName: string }>; offer_snapshot: any;
-  admin_email_sent_at: string | null; created_at: string;
-};
+interface AdminBookingRow {
+  ref: string; status: 'confirmed' | 'ticketed' | 'cancelled'; createdAt: string;
+  outbound: { from: string; to: string; departDate: string; airline: string | null; flightNumbers: string[]; departAt: string | null };
+  inbound: { from: string; to: string; departDate: string; flightNumbers: string[] } | null;
+  passengers: Array<{ type: string; title: string; firstName: string; lastName: string; dob: string; passport: string; passportExpiry?: string; nationality: string }>;
+  pax: { adults: number; children: number; infants: number };
+  contact: { name: string; email: string; phone: string };
+  basePrice: number; markupPercent: number; finalPrice: number; payment: string; walletCharged: number;
+  adminEmailSentAt: string | null; lastEmailError: string | null; adminNotes: string;
+  offer: { deepLink?: string };
+}
 
 export function AdminBookings() {
   const { tr, money, date, err } = useI18n();
   const { toast } = useToast();
-  const { data, reload } = useAsync(() => api.get<{ bookings: Fly4allBooking[] }>('/fly4all/bookings').then((r: any) => r?.bookings ?? r), []);
-  const rows = (data as Fly4allBooking[] | null) ?? [];
-  const setStatus = async (ref: string, status: Fly4allBooking['status']) => {
-    try {
-      await api.patch(`/fly4all/bookings/${encodeURIComponent(ref)}/status`, { status });
-      toast(tr('تم تحديث الحالة', 'Status updated'));
-      reload();
-    } catch (e) { toast(err(e), true); }
+  const { data, reload } = useAsync(() => api.get<{ bookings: AdminBookingRow[] }>('/fly4all/bookings'), []);
+  const rows = data?.bookings ?? [];
+  const [open, setOpen] = useState<AdminBookingRow | null>(null);
+  const [notes, setNotes] = useState('');
+  const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast(ok); reload(); } catch (e) { toast(err(e), true); } };
+  const setStatus = (ref: string, status: AdminBookingRow['status']) => {
+    if (status === 'cancelled' && !window.confirm(tr('إلغاء هذا الحجز؟ إذا دُفع من محفظة وكالة فسيُرد المبلغ.', 'Cancel this booking? A wallet payment will be refunded.'))) return;
+    return run(() => api.patch(`/fly4all/bookings/${encodeURIComponent(ref)}/status`, { status }), tr('تم تحديث الحالة', 'Status updated'));
   };
   const badge = (s: string) => s === 'ticketed' ? 'badge-ok' : s === 'cancelled' ? 'badge-danger' : 'badge-warn';
+  const label = (s: string) => s === 'ticketed' ? tr('صدرت التذكرة', 'Ticketed') : s === 'cancelled' ? tr('ملغى', 'Cancelled') : tr('بانتظار الإصدار', 'To ticket');
   return (
     <>
-      <PageTitle title={tr('حجوزات الطيران (Fly4all)', 'Flight bookings (Fly4all)')} />
+      <PageTitle title={tr('حجوزات الطيران', 'Flight bookings')} />
       <section className="panel">
         {!rows.length ? <div className="empty"><h3>{tr('لا توجد حجوزات بعد', 'No bookings yet')}</h3></div> : (
           <div className="tbl-wrap"><table className="tbl">
             <thead><tr>
               <th>{tr('المرجع', 'Reference')}</th><th>{tr('الرحلة', 'Flight')}</th><th>{tr('العميل', 'Customer')}</th>
-              <th>{tr('السعر الأساسي', 'Base')}</th><th>{tr('الزيادة %', 'Markup %')}</th><th>{tr('النهائي', 'Final')}</th>
-              <th>{tr('إشعار الأدمن', 'Admin email')}</th><th>{tr('الحالة', 'Status')}</th><th>{tr('إجراء', 'Action')}</th>
+              <th>{tr('سعر Fly4all', 'Fly4all fare')}</th><th>{tr('الزيادة', 'Raise')}</th><th>{tr('المحصَّل', 'Charged')}</th>
+              <th>{tr('إشعار البريد', 'Email')}</th><th>{tr('الحالة', 'Status')}</th><th>{tr('إجراء', 'Action')}</th>
             </tr></thead>
-            <tbody>{rows.map((b) => {
-              const o = b.offer_snapshot || {};
-              const pax = Array.isArray(b.passengers) ? b.passengers : [];
-              return (
-                <tr key={b.reference}>
-                  <td className="ltr"><b>{b.reference}</b><div className="muted small">{date(String(b.created_at).slice(0, 10))}</div></td>
-                  <td><b>{o.from} → {o.to}</b><div className="muted small">{o.airline || ''} {(o.flightNumbers||[]).join(', ')} · {(o.departAt||'').slice(0,16).replace('T',' ')}</div></td>
-                  <td><div>{b.contact_name}</div><div className="muted small ltr">{b.contact_phone}</div><div className="muted small ltr">{b.contact_email}</div><div className="muted small">{pax.map((p)=>`${p.firstName||''} ${p.lastName||''}`.trim()).filter(Boolean).join(', ')}</div></td>
-                  <td className="num">{money(Number(b.base_price))}</td>
-                  <td className="num">{Number(b.markup_percent)}%</td>
-                  <td className="num"><b>{money(Number(b.final_price))}</b></td>
-                  <td className="small">{b.admin_email_sent_at ? tr('تم الإرسال', 'Sent') : tr('لم يُرسل', 'Not sent')}</td>
-                  <td><span className={`badge ${badge(b.status)}`}>{b.status}</span></td>
-                  <td>
-                    <div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
-                      {b.status !== 'ticketed' && <button className="btn btn-primary btn-sm" onClick={() => setStatus(b.reference, 'ticketed')}>{tr('تم الإصدار', 'Ticketed')}</button>}
-                      {b.status !== 'cancelled' && <button className="btn btn-outline btn-sm" onClick={() => setStatus(b.reference, 'cancelled')}>{tr('إلغاء', 'Cancel')}</button>}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}</tbody>
+            <tbody>{rows.map((b) => (
+              <tr key={b.ref}>
+                <td className="ltr"><button className="link-more" onClick={() => { setOpen(b); setNotes(b.adminNotes); }}><b>{b.ref}</b></button><div className="muted small">{date(b.createdAt.slice(0, 10))}</div></td>
+                <td><b>{b.outbound.from} {b.inbound ? '⇄' : '→'} {b.outbound.to}</b><div className="muted small">{b.outbound.airline} {b.outbound.flightNumbers.join(', ')} · {b.outbound.departDate}{b.inbound ? ` / ${b.inbound.departDate}` : ''}</div></td>
+                <td><div>{b.contact.name}</div><div className="muted small ltr">{b.contact.phone}</div><div className="muted small">{b.pax.adults}+{b.pax.children}+{b.pax.infants}</div></td>
+                <td className="num">{money(b.basePrice)}</td><td className="num">{b.markupPercent}%</td>
+                <td className="num"><b>{money(b.finalPrice)}</b><div className="muted small">{b.walletCharged > 0 ? tr('من المحفظة', 'wallet') : b.payment}</div></td>
+                <td className="small">{b.adminEmailSentAt ? tr('أُرسل', 'Sent') : <button className="btn btn-outline btn-sm" onClick={() => run(() => api.post(`/fly4all/bookings/${b.ref}/resend-email`), tr('تمت المحاولة', 'Resend attempted'))}>{tr('إعادة إرسال', 'Resend')}</button>}{b.lastEmailError && !b.adminEmailSentAt && <div className="small muted">{b.lastEmailError.slice(0, 60)}</div>}</td>
+                <td><span className={`badge ${badge(b.status)}`}>{label(b.status)}</span></td>
+                <td><div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
+                  {b.status === 'confirmed' && <button className="btn btn-primary btn-sm" onClick={() => setStatus(b.ref, 'ticketed')}>{tr('تم الإصدار', 'Mark ticketed')}</button>}
+                  {b.status !== 'cancelled' && <button className="btn btn-outline btn-sm" onClick={() => setStatus(b.ref, 'cancelled')}>{tr('إلغاء', 'Cancel')}</button>}
+                </div></td>
+              </tr>
+            ))}</tbody>
           </table></div>
         )}
       </section>
-      <p className="muted small" style={{ marginTop: '.75rem' }}>{tr('هذه الحجوزات تُحجز يدوياً على Fly4all. البريد للإدارة يحتوي السعر الأساسي ونسبة الزيادة والسعر النهائي.', 'These are booked manually on Fly4all. Admin email includes base price, markup %, and final price.')}</p>
+      <p className="muted small" style={{ marginTop: '.75rem' }}>{tr('احجز كل رحلة يدوياً على Fly4all بنفس الأسماء، ثم اضغط «تم الإصدار». السعر الأساسي ونسبة الزيادة لا تظهر للعملاء.', 'Book each itinerary manually on Fly4all with the same names, then press “Mark ticketed”. The fare and raise are never shown to customers.')}</p>
+      {open && (
+        <Modal title={open.ref} onClose={() => setOpen(null)}>
+          <div className="stack">
+            <div><b>{open.outbound.from} → {open.outbound.to}</b> · {open.outbound.departDate}{open.inbound && <> · <b>{open.inbound.from} → {open.inbound.to}</b> {open.inbound.departDate}</>}</div>
+            {open.offer.deepLink && <a className="link-more ltr" href={open.offer.deepLink} target="_blank" rel="noopener noreferrer">{tr('فتح Fly4all', 'Open Fly4all')}</a>}
+            <div className="tbl-wrap"><table className="tbl"><thead><tr><th>{tr('الاسم', 'Name')}</th><th>{tr('الميلاد', 'DOB')}</th><th>{tr('الجواز', 'Passport')}</th><th>{tr('الانتهاء', 'Expiry')}</th><th>{tr('الجنسية', 'Nationality')}</th></tr></thead>
+              <tbody>{open.passengers.map((p, i) => <tr key={i}><td>{p.title} {p.firstName} {p.lastName} <span className="muted small">({p.type})</span></td><td className="ltr">{p.dob}</td><td className="ltr">{p.passport}</td><td className="ltr">{p.passportExpiry}</td><td>{p.nationality}</td></tr>)}</tbody></table></div>
+            <div className="small">{open.contact.name} · <span className="ltr">{open.contact.phone}</span> · <span className="ltr">{open.contact.email}</span></div>
+            <div className="field"><label htmlFor="nts">{tr('ملاحظات داخلية', 'Internal notes')}</label><textarea id="nts" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+            <button className="btn btn-primary" onClick={() => run(() => api.patch(`/fly4all/bookings/${open.ref}/notes`, { notes }), tr('تم الحفظ', 'Saved'))}>{tr('حفظ الملاحظات', 'Save notes')}</button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

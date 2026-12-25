@@ -44,12 +44,13 @@ export interface Passenger {
   passport?: string;
 }
 
+/** Booking as shown to customers, agencies and the admin dashboard. */
 export interface Booking {
   ref: string;
   kind: 'flight' | 'hotel';
   userId?: string;
   agencyId?: string;
-  status: 'confirmed' | 'pending' | 'cancelled';
+  status: 'confirmed' | 'ticketed' | 'pending' | 'cancelled';
   total: number;
   publicTotal: number;
   summary: { titleEn: string; titleAr: string; subtitleEn: string; subtitleAr: string; date: string };
@@ -57,11 +58,6 @@ export interface Booking {
   contact: { email: string; phone: string };
   payment: string;
   createdAt: string;
-}
-
-export interface PricingSettings {
-  flightsAdjustPct: number;
-  hotelsAdjustPct: number;
 }
 
 export interface ServiceRequest {

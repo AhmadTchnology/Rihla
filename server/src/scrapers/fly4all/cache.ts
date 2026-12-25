@@ -1,5 +1,5 @@
-import { pool } from '../../db/users';
-import type { CacheEntry, Fly4allOffer, SearchParams } from './types';
+import { needPool } from '../../db/users';
+import type { CacheEntry, Fly4allOffer, ScrapeResult, SearchParams } from './types';
 
 /**
  * Postgres-backed cache (tables created by migrations/001_fly4all.sql).
@@ -10,19 +10,14 @@ import type { CacheEntry, Fly4allOffer, SearchParams } from './types';
 
 export const cacheKey = (p: SearchParams): string => `${p.from}-${p.to}-${p.date}`;
 
-/** How long a booked offer stays bookable after fetch (default 24h). */
-export const BOOKING_MAX_AGE_MINUTES = Number(process.env.FLY4ALL_BOOKING_MAX_AGE_MINUTES ?? 1440);
-
-function needPool() {
-  if (!pool) throw new Error('DATABASE_URL is not configured - Fly4all data requires PostgreSQL');
-  return pool;
-}
+/** How long an offer stays bookable after its last fetch (default 3h; fares move quickly). */
+export const BOOKING_MAX_AGE_MINUTES = Number(process.env.FLY4ALL_BOOKING_MAX_AGE_MINUTES ?? 180);
 
 interface OfferRow {
   id: string; from_iata: string; to_iata: string; depart_date: string;
   airline: string | null; airline_logo: string | null; flight_numbers: string[];
   depart_at: string | null; arrive_at: string | null; duration_minutes: number | null;
-  stops: number | null; base_price: string; currency: string; deep_link: string; fetched_at: Date;
+  stops: number | null; via: string[] | null; base_price: string; currency: string; deep_link: string; fetched_at: Date;
 }
 
 const fromRow = (r: OfferRow): Fly4allOffer => ({
@@ -36,6 +31,7 @@ const fromRow = (r: OfferRow): Fly4allOffer => ({
   arriveAt: r.arrive_at,
   durationMinutes: r.duration_minutes,
   stops: r.stops,
+  via: r.via ?? [],
   price: Number(r.base_price),
   currency: r.currency,
   deepLink: r.deep_link,
@@ -48,7 +44,7 @@ export async function getEntry(p: SearchParams): Promise<CacheEntry | null> {
   if (!rows.length) return null;
   return {
     from: p.from, to: p.to, date: p.date,
-    fetchedAt: rows[0].fetched_at.toISOString(),
+    fetchedAt: new Date(Math.max(...rows.map((r) => r.fetched_at.getTime()))).toISOString(),
     offers: rows.map(fromRow),
   };
 }
@@ -65,75 +61,105 @@ export function isFresh(entry: CacheEntry, ttlMs: number): boolean {
   return Date.now() - new Date(entry.fetchedAt).getTime() < ttlMs;
 }
 
-/** Persist a scrape result for one route/date; replaces previous offers for that route/date. */
-export async function saveEntry(p: SearchParams, offers: Fly4allOffer[]): Promise<void> {
-  const db = needPool();
-  const client = await db.connect();
+/**
+ * Persist a scrape result for one route/date. Offers are upserted by their stable id, so prices update in place.
+ * Offers missing from the latest result are only removed when the provider said the result was complete and
+ * non-empty; a timeout, an empty response or a partial result must never wipe a good cache.
+ */
+export async function saveEntry(p: SearchParams, result: ScrapeResult): Promise<{ saved: number; removed: number }> {
+  const { offers } = result;
+  const client = await needPool().connect();
   try {
     await client.query('BEGIN');
     for (const o of offers) {
       await client.query(
         `INSERT INTO fly4all_offers
            (id, from_iata, to_iata, depart_date, airline, airline_logo, flight_numbers,
-            depart_at, arrive_at, duration_minutes, stops, base_price, currency, deep_link,
+            depart_at, arrive_at, duration_minutes, stops, via, base_price, currency, deep_link,
             fetched_at, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now(), now() + make_interval(mins => $15))
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now(), now() + make_interval(mins => $16))
          ON CONFLICT (id) DO UPDATE SET
            base_price = EXCLUDED.base_price, currency = EXCLUDED.currency,
            airline = EXCLUDED.airline, airline_logo = EXCLUDED.airline_logo,
            flight_numbers = EXCLUDED.flight_numbers, depart_at = EXCLUDED.depart_at,
            arrive_at = EXCLUDED.arrive_at, duration_minutes = EXCLUDED.duration_minutes,
-           stops = EXCLUDED.stops, deep_link = EXCLUDED.deep_link,
+           stops = EXCLUDED.stops, via = EXCLUDED.via, deep_link = EXCLUDED.deep_link,
            fetched_at = now(), expires_at = EXCLUDED.expires_at`,
         [o.id, p.from, p.to, p.date, o.airline, o.airlineLogo, o.flightNumbers,
-          o.departAt, o.arriveAt, o.durationMinutes, o.stops, o.price, o.currency, o.deepLink,
+          o.departAt, o.arriveAt, o.durationMinutes, o.stops, o.via, o.price, o.currency, o.deepLink,
           BOOKING_MAX_AGE_MINUTES],
       );
     }
-    // Drop offers for this route/date that the latest scrape no longer returned.
-    if (offers.length) {
-      await client.query(
+    let removed = 0;
+    if (result.complete && offers.length > 0) {
+      const del = await client.query(
         `DELETE FROM fly4all_offers WHERE from_iata = $1 AND to_iata = $2 AND depart_date = $3 AND id <> ALL($4)`,
         [p.from, p.to, p.date, offers.map((o) => o.id)],
       );
-    } else {
-      await client.query(`DELETE FROM fly4all_offers WHERE from_iata = $1 AND to_iata = $2 AND depart_date = $3`, [p.from, p.to, p.date]);
+      removed = del.rowCount ?? 0;
     }
     await client.query('COMMIT');
+    return { saved: offers.length, removed };
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => undefined);
     throw err;
   } finally {
     client.release();
   }
 }
 
-export async function recordSearchRun(route: string, departDate: string | null, status: 'ok' | 'error', offersCount: number, error?: string, startedAt?: Date): Promise<void> {
+/** A complete, empty answer means "no flights on this date": refresh the timestamp so we do not re-scrape constantly. */
+export async function markNoFlights(p: SearchParams): Promise<void> {
+  await needPool().query(`DELETE FROM fly4all_offers WHERE from_iata = $1 AND to_iata = $2 AND depart_date = $3`, [p.from, p.to, p.date]);
+}
+
+export async function recordSearchRun(
+  route: string, departDate: string | null, status: 'ok' | 'error', offersCount: number, error?: string, startedAt?: Date,
+  meta: { totalFlights?: number | null; complete?: boolean } = {},
+): Promise<void> {
   await needPool().query(
-    `INSERT INTO fly4all_search_runs (route, depart_date, status, offers_count, error, started_at, finished_at)
-     VALUES ($1,$2,$3,$4,$5,$6, now())`,
-    [route, departDate, status, offersCount, error ?? null, startedAt ?? new Date()],
+    `INSERT INTO fly4all_search_runs (route, depart_date, status, offers_count, error, started_at, finished_at, total_flights, complete)
+     VALUES ($1,$2,$3,$4,$5,$6, now(), $7, $8)`,
+    [route, departDate, status, offersCount, error ?? null, startedAt ?? new Date(), meta.totalFlights ?? null, meta.complete ?? null],
   );
 }
 
-/** Cheapest offer per destination from `from`, for the home page. */
-export async function cheapestByDestination(from: string, date: string): Promise<Array<{ code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; from: number | null }>> {
+/** Most recent failed/ok runs for the admin dashboard. */
+export async function recentRuns(limit = 30) {
+  const { rows } = await needPool().query(
+    `SELECT route, depart_date, status, offers_count, total_flights, complete, error, started_at, finished_at
+       FROM fly4all_search_runs ORDER BY started_at DESC LIMIT $1`, [limit],
+  );
+  return rows;
+}
+
+/** Housekeeping: drop offers for past dates and old run logs. */
+export async function pruneOld(): Promise<{ offers: number; runs: number }> {
+  const db = needPool();
+  const o = await db.query(`DELETE FROM fly4all_offers WHERE depart_date < to_char((now() at time zone 'utc')::date - 1, 'YYYY-MM-DD')`);
+  const r = await db.query(`DELETE FROM fly4all_search_runs WHERE started_at < now() - interval '30 days'`);
+  return { offers: o.rowCount ?? 0, runs: r.rowCount ?? 0 };
+}
+
+/** Cheapest fare per destination over upcoming departures (next 90 days), for the home page. */
+export async function cheapestByDestination(from: string, freshMinutes = 24 * 60): Promise<Array<{ code: string; from: number | null }>> {
   const { rows } = await needPool().query<{ to_iata: string; min_price: string }>(
     `SELECT to_iata, MIN(base_price) AS min_price FROM fly4all_offers
-     WHERE from_iata = $1 AND depart_date = $2 GROUP BY to_iata ORDER BY min_price ASC`,
-    [from, date],
+      WHERE from_iata = $1
+        AND depart_date >= to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD')
+        AND depart_date <= to_char((now() at time zone 'utc')::date + 90, 'YYYY-MM-DD')
+        AND fetched_at > now() - make_interval(mins => $2)
+      GROUP BY to_iata ORDER BY min_price ASC LIMIT 12`,
+    [from, freshMinutes],
   );
-  return rows.map((r) => ({
-    code: r.to_iata, cityEn: r.to_iata, cityAr: r.to_iata, countryEn: '', countryAr: '',
-    from: Number(r.min_price),
-  }));
+  return rows.map((r) => ({ code: r.to_iata, from: Number(r.min_price) }));
 }
 
 /** Cheapest cached price per date - used for the ±3 day date strip. */
 export async function dateStripPrices(from: string, to: string, dates: string[]): Promise<Array<{ date: string; price: number | null }>> {
   const { rows } = await needPool().query<{ depart_date: string; min_price: string }>(
     `SELECT depart_date, MIN(base_price) AS min_price FROM fly4all_offers
-     WHERE from_iata = $1 AND to_iata = $2 AND depart_date = ANY($3) GROUP BY depart_date`,
+     WHERE from_iata = $1 AND to_iata = $2 AND depart_date = ANY($3) AND fetched_at > now() - interval '24 hours' GROUP BY depart_date`,
     [from, to, dates],
   );
   const map = new Map(rows.map((r) => [r.depart_date, Number(r.min_price)]));
@@ -198,4 +224,21 @@ export async function setWatchRouteActive(from: string, to: string, active: bool
 export async function deleteWatchRoute(from: string, to: string): Promise<boolean> {
   const res = await needPool().query(`DELETE FROM fly4all_watch_routes WHERE from_iata = $1 AND to_iata = $2`, [from, to]);
   return (res.rowCount ?? 0) > 0;
+}
+
+/** Popular routes from Iraq, used to seed an empty watch list so a fresh install has fares to show. */
+const DEFAULT_ROUTES = 'BGW-IST,BGW-DXB,BGW-DOH,BGW-AMM,BGW-CAI,BGW-BEY,BGW-AYT,EBL-IST,EBL-DXB,NJF-IST,NJF-DXB,BSR-IST,BSR-DXB,ISU-IST';
+
+export async function seedWatchRoutes(validCodes: Set<string>): Promise<number> {
+  if (process.env.FLY4ALL_SEED_ROUTES === 'false') return 0;
+  const { rows } = await needPool().query<{ n: string }>('SELECT count(*) AS n FROM fly4all_watch_routes');
+  if (Number(rows[0].n) > 0) return 0;
+  const list = (process.env.FLY4ALL_SEED_ROUTES || DEFAULT_ROUTES).split(',').map((r) => r.trim().toUpperCase().split('-'));
+  let added = 0;
+  for (const [from, to] of list) {
+    if (!from || !to || from === to || !validCodes.has(from) || !validCodes.has(to)) continue;
+    await upsertWatchRoute(from, to, [14, 30, 60]);
+    added++;
+  }
+  return added;
 }

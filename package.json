@@ -2,19 +2,25 @@
   "name": "rihla",
   "private": true,
   "version": "0.1.0",
-  "workspaces": ["client", "server"],
+  "workspaces": [
+    "client",
+    "server"
+  ],
   "scripts": {
     "dev": "concurrently -n api,web -c cyan,green \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run build -w client && npm run build -w server",
     "build:netlify": "npm run build -w client",
     "start": "npm run start -w server",
     "db:migrate": "npm run db:migrate -w server",
-    "scrape:fly4all": "tsx server/scripts/scrape-fly4all.ts",
+    "scrape:fly4all": "npm run scrape:fly4all -w server --",
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
-    "deploy:netlify": "netlify deploy --prod --dir=client/dist"
+    "deploy:netlify": "npx netlify-cli deploy --prod --dir=client/dist",
+    "test": "npm run test -w server"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0",
-    "netlify-cli": "^17.37.0"
+    "concurrently": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

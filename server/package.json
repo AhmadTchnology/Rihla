@@ -8,7 +8,8 @@
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:migrate": "tsx src/db/migrate.ts",
-    "scrape:fly4all": "tsx scripts/scrape-fly4all.ts"
+    "scrape:fly4all": "tsx scripts/scrape-fly4all.ts",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -20,12 +21,9 @@
     "node-cron": "^4.6.0",
     "nodemailer": "^10.6.8",
     "pg": "^8.13.1",
-    "playwright": "^1.66.1",
-    "serverless-http": "^3.2.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
-    "@netlify/functions": "^2.8.2",
     "@types/bcryptjs": "^2.4.6",
     "@types/cookie-parser": "^1.4.8",
     "@types/express": "^5.0.0",
@@ -36,5 +34,8 @@
     "@types/pg": "^8.11.10",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
