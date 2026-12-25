@@ -22,7 +22,7 @@ export function BookingsTable({ rows, showAgency }: { rows: Booking[]; showAgenc
       <thead><tr><th>{tr('المرجع', 'Reference')}</th><th>{tr('الحجز', 'Booking')}</th><th>{tr('أُنشئ', 'Created')}</th><th>{tr('الإجمالي', 'Total')}</th>{showAgency && <th>{tr('الجهة', 'Channel')}</th>}<th>{tr('الحالة', 'Status')}</th></tr></thead>
       <tbody>{rows.map((b) => (
         <tr key={b.ref}>
-          <td><Link className="link-more ltr" to={`/booking/${b.ref}`} onClick={() => sessionStorage.setItem('rihla.receipt', JSON.stringify(b))}>{b.ref}</Link></td>
+          <td><Link className="link-more ltr" to={`/booking/${b.ref}`}>{b.ref}</Link></td>
           <td><b>{pick(b.summary, 'title')}</b><div className="muted small">{pick(b.summary, 'subtitle')}</div></td>
           <td className="small">{date(b.createdAt.slice(0, 10))}</td>
           <td className="num">{money(b.total)}{b.publicTotal > b.total && <div className="small muted"><s>{money(b.publicTotal)}</s></div>}</td>

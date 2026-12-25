@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ApiError } from './api';
+import { ApiError, api } from './api';
 
 export type Lang = 'ar' | 'en';
 export type Currency = 'USD' | 'IQD';
-/** Demo rate. Replace with a rate from your API or settings table. */
-export const USD_TO_IQD = 1310;
+/** Fallback until the admin-managed rate arrives from /api/meta/settings. */
+export const DEFAULT_USD_TO_IQD = 1310;
 
 interface I18n {
   lang: Lang;
@@ -34,12 +34,31 @@ const ERRORS: Record<string, [string, string]> = {
   UNAUTHENTICATED: ['سجّل الدخول للمتابعة', 'Sign in to continue'],
   FORBIDDEN: ['ليست لديك صلاحية لهذه الصفحة', 'You do not have access to this page'],
   NOT_FOUND: ['لم نجد ما تبحث عنه', 'We could not find that'],
+  PRICE_CHANGED: ['تغيّر السعر منذ بحثك. راجع السعر الجديد ثم أكّد الحجز.', 'The price changed since you searched. Review the new price, then confirm.'],
+  OFFER_GONE: ['هذه الرحلة لم تعد متاحة. ابحث من جديد.', 'This flight is no longer available. Search again.'],
+  PRICE_CHECK_FAILED: ['تعذّر التحقق من السعر الحالي. حاول بعد دقيقة.', 'We could not verify the current fare. Try again in a minute.'],
+  SEARCH_BUSY: ['نحن نجلب الأسعار الآن. حاول بعد لحظات.', 'We are busy fetching fares. Try again in a few seconds.'],
+  SEARCH_UNAVAILABLE: ['الأسعار غير متاحة مؤقتاً لهذا البحث. حاول بعد قليل.', 'Fares are temporarily unavailable for this search. Try again shortly.'],
+  NO_FARES_YET: ['لا توجد أسعار لهذا البحث حالياً. جرّب تاريخاً آخر.', 'No fares are available for this search yet. Try another date.'],
+  UNKNOWN_AIRPORT: ['هذا المطار غير متاح حالياً.', 'We do not serve this airport yet.'],
+  BAD_DATE: ['اختر تاريخ سفر من اليوم وحتى 11 شهراً.', 'Choose a travel date from today up to 11 months ahead.'],
+  BAD_TRIP: ['رحلة العودة لا تطابق رحلة الذهاب.', 'The return flight does not match the outbound flight.'],
+  PASSPORT_EXPIRY: ['يجب أن يكون الجواز صالحاً 6 أشهر على الأقل بعد السفر.', 'The passport must be valid for at least 6 months after the trip.'],
+  ALREADY_TICKETED: ['صدرت تذاكر هذا الحجز. تواصل مع الدعم لتعديله.', 'This booking is already ticketed. Contact support to change it.'],
+  ALREADY_HANDLED: ['تمت معالجة هذا الطلب مسبقاً.', 'This request was already handled.'],
+  NETWORK: ['تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مجدداً.', 'Could not reach the server. Check your connection and try again.'],
+  API_UNREACHABLE: ['خدمة الحجز غير متاحة مؤقتاً. حاول بعد قليل.', 'The booking service is temporarily unreachable. Try again shortly.'],
+  ORIGIN_NOT_ALLOWED: ['هذا الموقع غير مصرّح له بالاتصال بالخدمة.', 'This site is not allowed to use the service.'],
 };
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('rihla.lang') as Lang) || 'ar');
   const [currency, setCurrencyState] = useState<Currency>(() => (localStorage.getItem('rihla.cur') as Currency) || 'USD');
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
+  const [usdToIqd, setUsdToIqd] = useState(DEFAULT_USD_TO_IQD);
+  useEffect(() => {
+    api.get<{ usdToIqd: number }>('/meta/settings').then((s) => { if (s?.usdToIqd > 0) setUsdToIqd(s.usdToIqd); }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -52,7 +71,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<I18n>(() => {
     const loc = lang === 'ar' ? 'ar-IQ-u-nu-latn' : 'en-GB';
-    const nf0 = new Intl.NumberFormat(lang === 'ar' ? 'ar-IQ-u-nu-latn' : 'en-US', { maximumFractionDigits: 0 });
+    const nl = lang === 'ar' ? 'ar-IQ-u-nu-latn' : 'en-US';
+    const nf0 = new Intl.NumberFormat(nl, { maximumFractionDigits: 0 });
+    const nf2 = new Intl.NumberFormat(nl, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return {
       lang, dir, setLang, currency, setCurrency,
       tr: (ar, en) => (lang === 'ar' ? ar : en),
@@ -62,10 +83,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       },
       money: (usd) => {
         if (currency === 'IQD') {
-          const v = Math.round((usd * USD_TO_IQD) / 250) * 250;
+          const v = Math.round((usd * usdToIqd) / 250) * 250; // IQD is shown rounded; the amount charged is in USD
           return lang === 'ar' ? `${nf0.format(v)} د.ع` : `IQD ${nf0.format(v)}`;
         }
-        return `$${nf0.format(Math.round(usd))}`;
+        return `$${(Number.isInteger(usd) ? nf0 : nf2).format(usd)}`;
       },
       date: (iso, style = 'short') => {
         const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
@@ -83,13 +104,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         return lang === 'ar' ? 'حدث خطأ غير متوقع. حاول مرة أخرى.' : 'Something went wrong. Try again.';
       },
     };
-  }, [lang, dir, currency, setLang, setCurrency]);
+  }, [lang, dir, currency, usdToIqd, setLang, setCurrency]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export const time = (iso: string) => iso.slice(11, 16);
-export const dur = (min: number, lang: Lang) => {
+export const time = (iso?: string | null) => (iso && iso.length >= 16 ? iso.slice(11, 16) : '--:--');
+export const dur = (min: number | null | undefined, lang: Lang) => {
+  if (!min) return '';
   const h = Math.floor(min / 60), m = min % 60;
   return lang === 'ar' ? `${h}س ${m}د` : `${h}h ${m}m`;
 };

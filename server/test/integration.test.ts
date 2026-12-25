@@ -125,7 +125,7 @@ describe('Rihla API (integration)', { skip: !DB }, () => {
     hookSrv = h.server;
 
     Object.assign(process.env, {
-      DATABASE_URL: DB, NODE_ENV: 'test', FLY4ALL_LIVE: 'true', FLY4ALL_API_BASE: p.url, FLY4ALL_SEARCH_WAIT_MS: '15000',
+      DATABASE_URL: DB, NODE_ENV: 'test', FLY4ALL_LIVE: 'true', FLY4ALL_API_BASE: p.url, FLY4ALL_SEARCH_WAIT_MS: '15000', FLY4ALL_SETTLE_MS: '4000',
       N8N_BOOKING_WEBHOOK_URL: h.url, N8N_WEBHOOK_SECRET: 's3cret', ADMIN_NOTIFY_EMAIL: 'ops@example.com',
       RATE_LIMIT_MULTIPLIER: '100', ADMIN_EMAIL: 'admin@rihla.test', ADMIN_PASSWORD: 'Sup3r-Secret-Pass', FLY4ALL_SEED_ROUTES: 'false', FLY4ALL_REVALIDATE_MINUTES: '15',
     });

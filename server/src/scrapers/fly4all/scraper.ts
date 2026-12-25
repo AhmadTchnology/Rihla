@@ -151,7 +151,8 @@ export function cheapestPerItinerary(offers: Fly4allOffer[]): Fly4allOffer[] {
 export async function searchFlights(params: SearchParams, opts: ScrapeOptions = {}): Promise<ScrapeResult> {
   const tag = `${params.from}-${params.to}-${params.date}`;
   const started = Date.now();
-  const timeoutMs = Math.max(15_000, opts.settleMs ?? 75_000);
+  // Max time to wait for the provider to finish a search (it normally completes in 5-30 s).
+  const timeoutMs = Math.max(3_000, opts.settleMs ?? Number(process.env.FLY4ALL_SETTLE_MS ?? 75_000));
 
   const create = await request<{ payload?: { searchId?: string }; message?: string }>(
     `${TOURSCOPE_API}/flights/search`,

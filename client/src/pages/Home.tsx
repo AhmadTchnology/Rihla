@@ -6,7 +6,7 @@ import { api, qs, useAsync } from '../lib/api';
 import { useI18n, addDays, todayStr } from '../lib/i18n';
 
 interface Dest { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; from: number | null }
-interface HomeData { destinations: Dest[]; hotels: unknown[]; date: string; hotelsSoon?: boolean }
+interface HomeData { destinations: Dest[]; hotels: unknown[]; hotelsSoon?: boolean }
 
 export default function Home() {
   const { tr, pick, money, lang } = useI18n();
@@ -17,8 +17,8 @@ export default function Home() {
 
   const facts = [
     [Receipt, tr('السعر شامل الضرائب', 'Taxes included in every price'), tr('ما تراه في النتائج هو ما تدفعه.', 'The price in the results is the price you pay.')],
-    [BadgeCheck, tr('تأكيد فوري', 'Instant confirmation'), tr('يصلك رقم الحجز مباشرة بعد الدفع.', 'You get a booking reference right after payment.')],
-    [Wallet, tr('دفع محلي', 'Local payment'), tr('زين كاش وكي كارد وفاست باي والبطاقات.', 'ZainCash, Qi Card, FastPay and cards.')],
+    [BadgeCheck, tr('تأكيد فوري للحجز', 'Instant booking confirmation'), tr('يصلك رقم الحجز مباشرة، ويتولى فريقنا إصدار التذاكر.', 'You get your booking reference right away, and our team issues the tickets.')],
+    [Wallet, tr('دفع محلي', 'Local payment'), tr('زين كاش وكي كارد وفاست باي وتحويل مصرفي، نرتّبها معك بعد الحجز.', 'ZainCash, Qi Card, FastPay or bank transfer, arranged with you after booking.')],
     [Headset, tr('دعم بالعربية', 'Support in Arabic'), tr('فريق يرد على واتساب والهاتف.', 'A team on WhatsApp and phone.')],
   ] as const;
 
@@ -44,13 +44,13 @@ export default function Home() {
       <section className="section">
         <div className="container">
           <div className="section-head">
-            <div><h2>{tr('وجهات من بغداد', 'Popular from Baghdad')}</h2><p className="muted">{tr('أرخص سعر ذهاب وعودة تقريباً بعد ثلاثة أسابيع.', 'Lowest fare found for a trip about three weeks out.')}</p></div>
+            <div><h2>{tr('وجهات من بغداد', 'Popular from Baghdad')}</h2><p className="muted">{tr('أرخص سعر ذهاب فقط وجدناه خلال الأشهر القادمة.', 'Lowest one-way fare we found for the coming months.')}</p></div>
             <Link to="/flights" className="link-more">{tr('كل الوجهات', 'All destinations')}</Link>
           </div>
           <div className="dest-grid">
             {(data?.destinations ?? Array.from({ length: 8 }, () => null)).map((d, i) => d ? (
               <button key={d.code} className="dest" data-i={i}
-                onClick={() => nav(`/flights?${qs({ from: 'BGW', to: d.code, date: d0, ret: addDays(d0, 7), adults: 1, children: 0, infants: 0, cabin: 'economy' })}`)}>
+                onClick={() => nav(`/flights?${qs({ from: 'BGW', to: d.code, date: d0, adults: 1, children: 0, infants: 0 })}`)}>
                 <span className="dest-name">{pick(d, 'city')}</span>
                 <span className="dest-country">{pick(d, 'country')}</span>
                 {d.from && <span className="dest-price">{tr('من', 'from')} <b className="num">{money(d.from)}</b></span>}

@@ -1,7 +1,7 @@
 # n8n workflow: Rihla booking -> email
 
 This workflow receives a booking payload from the Rihla server (POST webhook) and sends:
-- an **admin** email: ¡°manual booking required¡± (includes base price, markup %, final price, passenger/contact/flight details)
+- an **admin** email: Â¡Â°manual booking requiredÂ¡Â± (includes base price, markup %, final price, passenger/contact/flight details)
 - a **customer** email: booking confirmation
 
 The server sends ready-to-use `htmlAdmin` / `htmlCustomer` and subjects, so the workflow is simple.
@@ -9,10 +9,10 @@ The server sends ready-to-use `htmlAdmin` / `htmlCustomer` and subjects, so the 
 ## 1) Import
 1. In n8n: **Workflows -> Import from File** (or paste JSON) and import `n8n/rihla-booking-webhook.workflow.json`.
 2. Open the **Send Admin Email** and **Send Customer Email** nodes and select your SMTP/email credential.
-3. (Optional but recommended) In the **Webhook** node set ¡°Respond¡± = immediately (already set) and configure Header Auth:
+3. (Optional but recommended) In the **Webhook** node set Â¡Â°RespondÂ¡Â± = immediately (already set) and configure Header Auth:
    - Header Name: `x-rihla-secret`
    - Header Value: the same value you put in `N8N_WEBHOOK_SECRET` on the server
-   If you don¡¯t want auth, remove the header check and leave `N8N_WEBHOOK_SECRET` empty.
+   If you donÂ¡Â¯t want auth, remove the header check and leave `N8N_WEBHOOK_SECRET` empty.
 4. Activate the workflow and copy the **Production Webhook URL**.
 
 ## 2) Server .env
@@ -38,13 +38,20 @@ ADMIN_NOTIFY_EMAIL=ops@yourdomain.com
   "adminNotifyEmail": "ops@yourdomain.com",
   "customerEmail": "customer@example.com",
   "subjectAdmin": "[Rihla] Manual booking required ...",
-  "subjectCustomer": "Rihla booking confirmed ¡ª ...",
+  "subjectCustomer": "Rihla booking confirmed Â¡Âª ...",
   "htmlAdmin": "<!doctype html>...",
   "htmlCustomer": "<!doctype html>..."
 }
 ```
 
 ## 4) Notes
-- The server treats a 2xx webhook response as ¡°notification accepted¡±. Actual email delivery is handled by n8n.
+- The server treats a 2xx webhook response as Â¡Â°notification acceptedÂ¡Â±. Actual email delivery is handled by n8n.
 - If the webhook fails, the booking is still created; the failure is logged on the booking/email log.
 - The admin email includes the raw Fly4all base price + markup + final price so you can book manually on Fly4all.
+
+## Notes (production)
+
+- The workflow sends the admin email only to `adminNotifyEmail`. It never falls back to the customer's address, because that email contains the Fly4all fare and the Rihla margin.
+- Payloads with `type = rihla.admin.notice` (cancellations, wallet top-up requests, service requests) carry only the admin email; the customer email node is set to "Continue on fail".
+- If you set `SMTP_HOST` on the server, it sends the emails itself and this workflow is not needed.
+- Re-import the workflow JSON after updating Rihla, then activate it.

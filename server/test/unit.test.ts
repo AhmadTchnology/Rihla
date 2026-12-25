@@ -86,3 +86,13 @@ test('names must be latin letters and are upper-cased', () => {
   assert.throws(() => createBookingSchema.shape.passengers.element.parse({ type: 'adult', firstName: 'علي', lastName: 'Hassan', dob: '1990-01-01', passport: 'A1234567', passportExpiry: '2035-01-01', nationality: 'Iraqi' }));
   assert.equal(pax('adult', '1990-05-01').firstName, 'ALI');
 });
+
+test('client IP is only trusted from the proxy that knows the shared secret', async () => {
+  const { config } = await import('../src/config');
+  config.proxySecret = 'shared-secret-value';
+  const { clientIp } = await import('../src/lib/auth');
+  const mk = (h: Record<string, string>) => ({ header: (k: string) => h[k.toLowerCase()], ip: '10.0.0.5' }) as any;
+  assert.equal(clientIp(mk({ 'x-rihla-client-ip': '9.9.9.9', 'x-rihla-proxy-secret': 'shared-secret-value' })), '9.9.9.9');
+  assert.equal(clientIp(mk({ 'x-rihla-client-ip': '9.9.9.9', 'x-rihla-proxy-secret': 'wrong' })), '10.0.0.5');
+  assert.equal(clientIp(mk({ 'x-rihla-client-ip': '9.9.9.9' })), '10.0.0.5');
+});

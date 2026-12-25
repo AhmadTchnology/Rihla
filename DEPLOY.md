@@ -1,155 +1,73 @@
-# Rihla - Netlify Deployment Guide
+# Deploying Rihla to production
 
-## Deployment Modes
-
-| Mode | Backend Required | VITE_API_URL | Use Case |
-|------|-----------------|--------------|----------|
-| **Mock Data (Default)** | ❌ No | *unset/empty* | Demos, prototypes, static hosting |
-| **External API** | ✅ Yes (Railway/Render/Fly.io) | `https://api.yourdomain.com/api` | Production with real backend |
-| **Netlify Functions** | ⚠️ Limited | `/.netlify/functions/api` | Full-stack on Netlify (10s timeout) |
-
----
-
-## Quick Deploy: Mock Data Mode (No Backend Needed)
-
-**This is the default!** Just deploy to Netlify without setting `VITE_API_URL`.
-
-### Option 1: Netlify Dashboard (Recommended)
-1. Push this repo to GitHub
-2. Go to [Netlify](https://app.netlify.com/) > Add new site > Import from Git
-3. Select your repository
-4. Build settings auto-detected from `netlify.toml`:
-   - **Base directory**: `client`
-   - **Build command**: `npm run build`
-   - **Publish directory**: `client/dist`
-5. **Do NOT set `VITE_API_URL`** (leave it unset)
-6. Deploy!
-
-### Option 2: Netlify CLI
-```bash
-# Install Netlify CLI
-npm install -g netlify-cli
-
-# Login
-netlify login
-
-# Build client
-npm run build:netlify
-
-# Deploy to production
-netlify deploy --prod --dir=client/dist
+```
+Browser ──► Netlify (static site + /api edge proxy) ──► Coolify: Rihla API (Docker) ──► Coolify: PostgreSQL
+                                                              └──► Fly4all fares (fetched, cached in Postgres)
 ```
 
-### What works in Mock Data Mode:
-- ✅ Flight search (with realistic pricing, airlines, routes)
-- ✅ Hotel search (with filters, sorting, details)
-- ✅ Home page (destinations, featured hotels)
-- ✅ Services pages (groups, visa, insurance, eSIM)
-- ✅ Multi-language (Arabic/English), currency (USD/IQD)
-- ✅ Responsive UI, dark mode ready
+- **Netlify** serves the React site. An edge function forwards `/api/*` to your API, so the browser talks to one origin (first-party cookies, no CORS, works in Safari).
+- **Coolify** runs the API from `server/Dockerfile` and the PostgreSQL database. Everything is stored in Postgres: users, agencies, wallets, fares, bookings.
+- There is **no mock data**. If the database or Fly4all is unreachable, the site says so instead of showing invented prices.
 
-### What shows "Not available in demo mode":
-- 🔒 User authentication (login/register)
-- 🔒 Booking creation & payment
-- 🔒 Agency/admin dashboards
-- 🔒 Wallet, team management
+## 1. Coolify: database and API
 
----
+1. Create a **PostgreSQL** resource. Copy its internal connection URL.
+2. Create an **Application** from this Git repository:
+   - Build pack: **Dockerfile**, Base Directory: **`/server`**, Port: **4697**, Health check path: **`/health`**.
+   - Attach a domain such as `api.yourdomain.com` (HTTPS is handled by Coolify).
+3. Set the environment variables (full list with explanations in `server/.env.example`). Minimum:
 
-## Full-Stack Deployment Options
+   | Variable | Value |
+   |---|---|
+   | `JWT_SECRET` | `openssl rand -base64 48` |
+   | `DATABASE_URL` | the Postgres internal URL |
+   | `CORS_ORIGINS` | `https://yourdomain.com,https://yoursite.netlify.app` |
+   | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | your admin login (password 10+ characters) |
+   | `API_PROXY_SECRET` | `openssl rand -base64 32` (same value in Netlify) |
+   | `ADMIN_NOTIFY_EMAIL` | where booking emails are sent to you |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | your mail account (or use n8n, see `/n8n`) |
+   | `FLY4ALL_LIVE`, `FLY4ALL_SCHEDULE` | `true` and `true` |
 
-### Option A: Client on Netlify + API on Railway/Render/Fly.io (Recommended for Production)
+4. Deploy. On start the API creates every table itself (`schema_migrations` tracks it), creates the admin account if none exists, and seeds a list of popular Iraq routes. The server **refuses to start** with a missing/weak secret, no database, no CORS origin, or a weak admin password, and the log tells you why.
+5. Check `https://api.yourdomain.com/api/health` shows `"db": true` and your email channel.
 
-1. **Deploy API** to Railway, Render, or Fly.io:
-   - These platforms support long-running Node.js servers
-   - Set environment variables: `JWT_SECRET`, `DATABASE_URL`, `PORT`
-   - Run `npm run db:migrate` after deployment
+## 2. Netlify: the site
 
-2. **Deploy Client** to Netlify:
-   - Set `VITE_API_URL` to your deployed API URL (e.g., `https://api.yourdomain.com/api`)
+1. Import the repository. `netlify.toml` already sets the build (`npm run build:netlify`), publish folder (`client/dist`), security headers and SPA routing. Leave base directory empty.
+2. Environment variables: `API_ORIGIN=https://api.yourdomain.com` and `API_PROXY_SECRET=<same as the server>`.
+3. Deploy, then open the site and check `https://yoursite/api/health` returns the same JSON as the API.
 
-### Option B: Full-Stack on Netlify (Netlify Functions)
+## 3. After the first deploy (5 minutes in the admin)
 
-**Note**: Netlify Functions have limitations:
-- 10s execution timeout (26s on Pro)
-- 1024MB memory limit
-- Cold starts
-- Not ideal for WebSocket or long-running connections
+1. Sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD` and go to **Pricing**:
+   - set the **flight raise %** (applied at read time: change it and every search changes instantly; customers never see the Fly4all fare);
+   - set the **USD to IQD rate** shown to customers.
+2. In **Pricing > Fare data** check the green badges (live search, scheduled refresh, email alerts) and the routes that are refreshed in the background. Add the routes you care about.
+3. Make a test booking, confirm the admin email arrives, and mark it ticketed or cancelled in **Bookings**.
 
-To enable:
-1. Uncomment `[functions]` section in `netlify.toml`
-2. Install dependencies: `npm install -w server`
-3. The API will be available at `/.netlify/functions/api/*`
-4. Set `VITE_API_URL=/.netlify/functions/api` in Netlify env vars
+## How booking works
 
-## Environment Variables
+1. Customer searches. Fares come from Postgres (refreshed in the background and on demand). If a live fetch takes a few seconds the page shows progress.
+2. At checkout the server re-prices the trip (raise, agency discount, number of travelers). If the cached fare is older than 15 minutes it is **re-checked on Fly4all first**. If the price moved, the customer sees the new price and must confirm again. A flight that disappeared cannot be booked.
+3. The booking is saved with a snapshot, the customer sees a confirmation page, and **you get an email** with every passenger detail, the Fly4all fare, the raise and your margin. Emails are retried every minute until they are delivered; the admin overview warns while any are missing.
+4. You book the itinerary manually on Fly4all, then press **Mark ticketed**. Customers can cancel while it is only confirmed; agencies are refunded to their wallet automatically.
 
-### Required for API
-| Variable | Description |
-|----------|-------------|
-| `JWT_SECRET` | Min 32-char random string for token signing |
-| `DATABASE_URL` | PostgreSQL connection string (or leave empty for in-memory demo) |
-| `NODE_ENV` | Set to `production` |
+## Operating notes
 
-### Required for Client
-| Variable | Description |
-|----------|-------------|
-| `VITE_API_URL` | Full API URL including `/api` path |
+- **Backups:** enable scheduled backups on the Coolify Postgres resource. The bookings table is your order book.
+- **Agencies:** wallet top-ups are *requests*; the balance changes only after you press "Confirm & credit" on the Agencies page.
+- **Infants** are not priced online (the Fly4all search is per adult); the booking and the email flag them so you can quote the infant fare.
+- **Children** are charged the adult fare.
+- **Scaling:** the API keeps rate-limit counters in memory, so run one instance (enough for this workload) or move the limiter to Redis before adding replicas.
+- **Fare provider terms:** the fares come from Fly4all's public search service. Make sure you are allowed to use and resell them, or agree access with Fly4all, before you go live commercially.
+- **Troubleshooting:** `GET /api/health` (database, email channel), the Fare data panel (recent fetches and errors), and the container logs.
 
-## Database Setup
-
-For production, use a managed PostgreSQL:
-- **Neon** (free tier): https://neon.tech
-- **Supabase** (free tier): https://supabase.com
-- **Railway**: https://railway.app
-- **Render**: https://render.com
-
-Run migrations after database is ready:
-```bash
-npm run db:migrate
-```
-
-## Custom Domain
-
-1. In Netlify: Domain settings > Add custom domain
-2. Configure DNS records as instructed
-3. Enable HTTPS (automatic with Let's Encrypt)
-
-## Troubleshooting
-
-### Build Fails
-- Check Node version (Netlify uses 18+ by default)
-- Ensure all dependencies in `package.json`
-- Check build logs for TypeScript errors
-
-### API Returns 404 on Refresh
-- SPA redirect is configured in `netlify.toml`
-- Ensure `[[redirects]]` section exists
-
-### CORS Errors
-- API must allow requests from your Netlify domain
-- Configure CORS in Express: `app.use(cors({ origin: 'https://your-site.netlify.app' }))`
-
-### Function Timeout
-- Netlify Functions max 10s (26s Pro)
-- Optimize database queries
-- Consider background jobs for heavy operations
-
-## Useful Commands
+## Local development
 
 ```bash
-# Local development
-npm run dev
-
-# Type checking
-npm run typecheck
-
-# Build for production
-npm run build
-
-# Database migration
-npm run db:migrate
-
-# Preview production build locally
-npm run build:netlify && npx serve client/dist
+docker compose -f docker-compose.dev.yml up -d        # PostgreSQL
+cp server/.env.example server/.env                    # set DATABASE_URL, JWT_SECRET (any), ADMIN_* ; NODE_ENV=development
+npm install
+npm run dev                                           # API :4697, site http://localhost:5173
+TEST_DATABASE_URL=postgres://rihla:rihla@localhost:5432/rihla_test npm test
 ```

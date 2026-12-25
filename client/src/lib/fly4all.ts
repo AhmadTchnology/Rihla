@@ -1,78 +1,73 @@
-export interface Fly4allOffer {
-  id: string;
-  airline: string | null;
-  airlineLogo: string | null;
-  flightNumbers: string[];
-  from: string;
-  to: string;
-  departAt: string | null;
-  arriveAt: string | null;
-  durationMinutes: number | null;
-  stops: number | null;
-  price: number; // final (markup applied server-side) — never base price
-  currency: string;
-  deepLink: string;
+import { ApiError, api, qs } from './api';
+import type { BookingView, FareLeg, FareList } from './types';
+
+interface ServerOffer {
+  id: string; airline: string | null; airlineLogo: string | null; flightNumbers: string[]; from: string; to: string;
+  departAt: string | null; arriveAt: string | null; durationMinutes: number | null; stops: number | null; via?: string[];
+  price: number; publicPrice: number;
+}
+interface FaresResponse {
+  status: 'fresh' | 'stale' | 'searching'; stale?: boolean; refreshing?: boolean; retryAfterMs?: number;
+  from: string; to: string; date: string; fetchedAt: string; agencyRate: boolean;
+  offers: ServerOffer[]; dateStrip: { date: string; price: number | null }[];
 }
 
-export interface Fly4allResponse {
-  source: 'fly4all';
-  stale: boolean;
-  from: string;
-  to: string;
-  date: string;
-  fetchedAt: string;
-  count: number;
-  offers: Fly4allOffer[];
-  dateStrip?: { date: string; price: number | null }[];
-}
+const toLeg = (o: ServerOffer, date: string): FareLeg => ({
+  id: o.id, from: o.from, to: o.to, date, airline: o.airline, airlineLogo: o.airlineLogo, flightNos: o.flightNumbers ?? [],
+  departAt: o.departAt, arriveAt: o.arriveAt, durationMin: o.durationMinutes, stops: o.stops, via: o.via ?? [],
+  price: o.price, publicPrice: o.publicPrice ?? o.price,
+});
 
-export async function fetchFly4allFlights(
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const t = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+});
+
+/**
+ * Search fares for one direction. The server answers immediately from its cache, or while it is still fetching
+ * live fares it answers "searching": we poll until it has them (up to ~2 minutes). Stale fares that are being
+ * refreshed are handed to `onStale` first so the page is not blank.
+ */
+export async function fetchFares(
   p: { from: string; to: string; date: string },
-  signal?: AbortSignal,
-): Promise<Fly4allResponse> {
-  const qs = new URLSearchParams({ from: p.from, to: p.to, date: p.date });
-  const res = await fetch(`/api/fly4all/flights?${qs}`, { signal, credentials: 'include' });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string; hint?: string };
-    const msg = body.error === 'not_cached'
-      ? 'No cached flights for this route/date yet.'
-      : (body.error ?? `Request failed (${res.status})`);
-    throw new Error(msg);
+  opts: { signal?: AbortSignal; onStale?: (r: FareList) => void; onSearching?: () => void } = {},
+): Promise<FareList> {
+  const deadline = Date.now() + 120_000;
+  let staleSent = false, staleRounds = 0;
+  for (;;) {
+    const r = await api.get<FaresResponse>(`/fly4all/flights?${qs(p)}`, { signal: opts.signal });
+    if (r.status === 'searching') {
+      opts.onSearching?.();
+      if (Date.now() > deadline) throw new ApiError('Search timed out', 504, 'SEARCH_UNAVAILABLE');
+      await sleep(r.retryAfterMs ?? 3000, opts.signal);
+      continue;
+    }
+    const list: FareList = {
+      from: r.from, to: r.to, date: r.date, fetchedAt: r.fetchedAt, stale: !!r.stale, agencyRate: !!r.agencyRate,
+      offers: r.offers.map((o) => toLeg(o, r.date)), dateStrip: r.dateStrip ?? [],
+    };
+    if (r.refreshing && r.stale && staleRounds < 6 && Date.now() < deadline) {
+      if (!staleSent) { opts.onStale?.(list); staleSent = true; }
+      staleRounds++;
+      await sleep(4000, opts.signal);
+      continue;
+    }
+    return list;
   }
-  return (await res.json()) as Fly4allResponse;
 }
 
-export interface Fly4allBookingResult {
-  booking: {
-    reference: string;
-    status: string;
-    finalPrice: number;
-    currency: string;
-    createdAt: string;
-  };
-  email: { customerSent: boolean; adminSent: boolean };
-}
+export interface Quote { total: number; perPerson: number; publicTotal: number; publicPerPerson: number; agencyRate: boolean; infantsNotPriced: boolean }
 
-export async function bookFly4allOffer(input: {
-  offerId: string;
-  passengers: Array<{ title: string; firstName: string; lastName: string; dob?: string; passport?: string; nationality?: string }>;
+export const quoteTrip = (b: { offerId: string; returnOfferId?: string; adults: number; children: number; infants: number }) =>
+  api.post<Quote>('/fly4all/quote', b);
+
+export interface BookInput {
+  offerId: string; returnOfferId?: string; expectedTotal: number; idempotencyKey: string;
+  passengers: Array<{ type: 'adult' | 'child' | 'infant'; title: string; firstName: string; lastName: string; dob: string; passport: string; passportExpiry: string; nationality: string }>;
   contact: { name: string; email: string; phone: string };
-  payment: string;
-}): Promise<Fly4allBookingResult> {
-  const res = await fetch('/api/fly4all/book', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  const body = (await res.json().catch(() => ({}))) as any;
-  if (!res.ok) throw new Error(body.error || `Booking failed (${res.status})`);
-  return body as Fly4allBookingResult;
+  payment: 'office' | 'bank' | 'zaincash' | 'qicard' | 'fastpay' | 'wallet';
 }
+export const bookTrip = (b: BookInput) => api.post<BookingView & { duplicate: boolean }>('/fly4all/book', b);
 
-export async function getFly4allBooking(ref: string) {
-  const res = await fetch(`/api/fly4all/bookings/${encodeURIComponent(ref)}`, { credentials: 'include' });
-  const body = (await res.json().catch(() => ({}))) as any;
-  if (!res.ok) throw new Error(body.error || `Not found (${res.status})`);
-  return body;
-}
+export const trackBooking = (ref: string, email?: string) =>
+  api.get<BookingView>(`/fly4all/bookings/${encodeURIComponent(ref)}${email ? `?${qs({ email })}` : ''}`);

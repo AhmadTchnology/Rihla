@@ -7,15 +7,20 @@ export interface Session { user: User | null; agency: Agency | null }
 export interface Airport { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; nameEn: string; lat: number; lon: number; tz: number }
 export interface HotelCity { id: string; en: string; ar: string; countryEn: string; countryAr: string }
 
-export type Cabin = 'economy' | 'premium' | 'business';
-export interface FlightQuery { from: string; to: string; date: string; returnDate?: string; adults: number; children: number; infants: number; cabin: Cabin }
-export interface Leg { from: string; to: string; flightNo: string; departAt: string; arriveAt: string; durationMin: number; stops: number; via?: string }
-export interface FlightOffer {
-  id: string; airline: { code: string; nameEn: string; nameAr: string };
-  outbound: Leg; inbound?: Leg; perAdult: number; price: number; publicPrice: number;
-  currency?: string; deepLink?: string; source?: 'fly4all';
+export interface FlightQuery { from: string; to: string; date: string; returnDate?: string; adults: number; children: number; infants: number }
+
+/** One flight as returned by /api/fly4all/flights: price is per adult, already including the Rihla raise (or agency rate). */
+export interface FareLeg {
+  id: string; from: string; to: string; date: string;
+  airline: string | null; airlineLogo: string | null; flightNos: string[];
+  departAt: string | null; arriveAt: string | null; durationMin: number | null;
+  stops: number | null; via: string[];
+  price: number; publicPrice: number;
 }
-export interface FlightSearch { query: FlightQuery; offers: FlightOffer[]; dateStrip: { date: string; price: number | null }[]; agencyRate: boolean }
+export interface FareList {
+  from: string; to: string; date: string; fetchedAt: string; stale: boolean; agencyRate: boolean;
+  offers: FareLeg[]; dateStrip: { date: string; price: number | null }[];
+}
 
 export type Amenity = 'wifi' | 'pool' | 'breakfast' | 'parking' | 'gym' | 'spa' | 'shuttle' | 'family' | 'restaurant';
 export interface HotelQuery { cityId: string; checkIn: string; checkOut: string; rooms: number; guests: number }
@@ -33,7 +38,7 @@ export interface HotelDetail { query: HotelQuery; hotel: HotelBase & { rooms: Ro
 
 export interface Passenger { type: 'adult' | 'child' | 'infant'; firstName: string; lastName: string; dob?: string; passport?: string }
 export interface Booking {
-  ref: string; kind: 'flight' | 'hotel'; status: 'confirmed' | 'pending' | 'cancelled'; total: number; publicTotal: number;
+  ref: string; kind: 'flight' | 'hotel'; status: 'confirmed' | 'ticketed' | 'pending' | 'cancelled'; total: number; publicTotal: number;
   agencyId?: string; userId?: string;
   summary: { titleEn: string; titleAr: string; subtitleEn: string; subtitleAr: string; date: string };
   passengers: Passenger[]; contact: { email: string; phone: string }; payment: string; createdAt: string;
@@ -85,5 +90,19 @@ export interface Hotel {
 }
 
 export type Draft =
-  | { kind: 'flight'; query: FlightQuery; offer: FlightOffer }
+  | { kind: 'flight'; query: FlightQuery; outbound: FareLeg; inbound?: FareLeg }
   | { kind: 'hotel'; query: Omit<HotelQuery, 'cityId'>; hotel: HotelBase; room: RoomPriced; cityName: { en: string; ar: string } };
+
+/** A booking as the customer sees it after booking or when tracking it (no wholesale data). */
+export interface BookingLegView {
+  from: string; to: string; departDate: string; airline: string | null; airlineLogo: string | null; flightNumbers: string[];
+  departAt: string | null; arriveAt: string | null; durationMinutes: number | null; stops: number | null; via: string[];
+}
+export interface BookingView {
+  ref: string; status: 'confirmed' | 'ticketed' | 'cancelled'; createdAt: string;
+  outbound: BookingLegView; inbound: BookingLegView | null;
+  passengers: Array<{ type: 'adult' | 'child' | 'infant'; title: string; firstName: string; lastName: string; dob: string; passport: string; nationality: string }>;
+  pax: { adults: number; children: number; infants: number };
+  contact: { name: string; email: string; phone: string };
+  total: number; currency: string; payment: string; infantsNotPriced: boolean;
+}

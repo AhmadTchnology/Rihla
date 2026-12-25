@@ -45,6 +45,12 @@ export default function Service({ kind }: { kind: Kind }) {
             <Clock size={28} />
             <h3>{tr('التفاصيل والأسعار قادمة قريباً', 'Details and prices are coming soon')}</h3>
             <p className="muted">{tr('أرسل طلبك الآن وسنتواصل معك بالتفاصيل والأسعار مباشرة.', 'Send your request now and we will contact you directly with details and prices.')}</p>
+            <form className="stack" onSubmit={send} style={{ width: '100%', maxWidth: 420, textAlign: 'start' }}>
+              <div className="field"><label htmlFor="in">{tr('الاسم', 'Name')}</label><input id="in" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+              <div className="field"><label htmlFor="ip">{tr('رقم الهاتف / واتساب', 'Phone / WhatsApp')}</label><input id="ip" dir="ltr" type="tel" required value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+              <div className="field"><label htmlFor="id">{tr('ملاحظات (عدد الأشخاص، التاريخ…)', 'Notes (people, dates…)')}</label><textarea id="id" value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} /></div>
+              <button className="btn btn-primary" disabled={busy}>{tr('إرسال الطلب', 'Send request')}</button>
+            </form>
           </div>
         )}
         <div className="svc-grid">
