@@ -12,6 +12,8 @@ export default function Home() {
   const { tr, pick, money, lang } = useI18n();
   const nav = useNavigate();
   const { data } = useAsync(() => api.get<HomeData>('/content/home'), []);
+  // A proxy hiccup can return an empty/non-JSON body (api.ts then yields []); never assume the shape.
+  const destinations = Array.isArray(data?.destinations) ? data.destinations : null;
   const Arrow = lang === 'ar' ? ArrowLeft : ArrowRight;
   const d0 = addDays(todayStr(), 21);
 
@@ -48,7 +50,7 @@ export default function Home() {
             <Link to="/flights" className="link-more">{tr('كل الوجهات', 'All destinations')}</Link>
           </div>
           <div className="dest-grid">
-            {(data?.destinations ?? Array.from({ length: 8 }, () => null)).map((d, i) => d ? (
+            {(destinations ?? Array.from({ length: 8 }, () => null)).map((d, i) => d ? (
               <button key={d.code} className="dest" data-i={i}
                 onClick={() => nav(`/flights?${qs({ from: 'BGW', to: d.code, date: d0, adults: 1, children: 0, infants: 0 })}`)}>
                 <span className="dest-name">{pick(d, 'city')}</span>
@@ -57,7 +59,7 @@ export default function Home() {
               </button>
             ) : <div key={i} className="skel dest-skel" />)}
           </div>
-          {data && data.destinations.length === 0 && (
+          {destinations && destinations.length === 0 && (
             <div className="empty panel" style={{ marginTop: '1rem' }}>
               <Clock size={28} />
               <h3>{tr('أسعار الوجهات قادمة قريباً', 'Destination prices are coming soon')}</h3>

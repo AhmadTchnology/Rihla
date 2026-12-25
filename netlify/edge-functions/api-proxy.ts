@@ -8,7 +8,8 @@
 
 declare const Netlify: { env: { get(key: string): string | undefined } };
 
-const STRIP_FROM_REQUEST = ['host', 'x-rihla-client-ip', 'x-rihla-proxy-secret', 'x-forwarded-host', 'x-forwarded-for'];
+// Drop accept-encoding as well: we strip content-encoding from the response, so the upstream must not compress it.
+const STRIP_FROM_REQUEST = ['host', 'accept-encoding', 'x-rihla-client-ip', 'x-rihla-proxy-secret', 'x-forwarded-host', 'x-forwarded-for'];
 const STRIP_FROM_RESPONSE = ['content-encoding', 'content-length', 'transfer-encoding', 'connection'];
 
 const json = (status: number, body: unknown) =>

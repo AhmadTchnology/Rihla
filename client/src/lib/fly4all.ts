@@ -36,6 +36,9 @@ export async function fetchFares(
   let staleSent = false, staleRounds = 0;
   for (;;) {
     const r = await api.get<FaresResponse>(`/fly4all/flights?${qs(p)}`, { signal: opts.signal });
+    if (!r || !['fresh', 'stale', 'searching'].includes(r.status) || !Array.isArray(r.offers)) {
+      throw new ApiError('Invalid response from the booking service', 502, 'BAD_RESPONSE');
+    }
     if (r.status === 'searching') {
       opts.onSearching?.();
       if (Date.now() > deadline) throw new ApiError('Search timed out', 504, 'SEARCH_UNAVAILABLE');
