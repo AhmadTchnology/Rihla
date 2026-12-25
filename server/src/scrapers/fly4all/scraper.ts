@@ -41,7 +41,13 @@ interface TourscopeFlight {
   }>;
 }
 interface TourscopeResults {
-  payload?: { searchId?: string; isComplete?: boolean; totalFlights?: number; flights?: TourscopeFlight[] };
+  payload?: {
+    searchId?: string;
+    isComplete?: boolean;
+    totalFlights?: number;
+    flights?: TourscopeFlight[];
+    pagination?: { page?: number; limit?: number; total?: number; totalPages?: number };
+  };
   message?: string;
 }
 
@@ -172,22 +178,55 @@ export async function searchFlights(params: SearchParams, opts: ScrapeOptions = 
     throw new Error(`fly4all search did not return a searchId: ${create?.message || 'unknown response'}`);
   }
 
+  const resultsUrl = `${TOURSCOPE_API}/flights/search/${encodeURIComponent(searchId)}/results`;
   let last: TourscopeResults | null = null;
   while (Date.now() - started < timeoutMs) {
-    last = await request<TourscopeResults>(`${TOURSCOPE_API}/flights/search/${encodeURIComponent(searchId)}/results`, { method: 'GET' }, 'results request');
+    last = await request<TourscopeResults>(resultsUrl, { method: 'GET' }, 'results request');
     if (last?.payload?.isComplete) break;
     await sleep(3000);
   }
   if (opts.discover) await writeDebug(`${tag}.results`, { searchId, result: last });
 
-  const flights = last?.payload?.flights ?? [];
-  const complete = !!last?.payload?.isComplete;
-  const totalFlights = typeof last?.payload?.totalFlights === 'number' ? last.payload.totalFlights : null;
+  const firstFlights = last?.payload?.flights ?? [];
+  let complete = !!last?.payload?.isComplete;
+  const reportedTotal = last?.payload?.pagination?.total ?? last?.payload?.totalFlights ?? null;
+  let flights = firstFlights;
+
+  // The API paginates results (default limit 20). Fetch the rest politely, one request
+  // at a time with a 3s gap, so we price every itinerary instead of only page 1.
+  if (reportedTotal !== null && reportedTotal > firstFlights.length) {
+    const byId = new Map<string, TourscopeFlight>();
+    for (const f of firstFlights) if (f.id) byId.set(f.id, f);
+    const pageSize = Math.min(Math.max(reportedTotal, 100), 200);
+    const pagination = last?.payload?.pagination;
+    const fetchPage = async (page: number, limit: number): Promise<void> => {
+      const url = `${resultsUrl}?page=${page}&limit=${limit}`;
+      await sleep(3000); // polite: never hit the provider concurrently
+      try {
+        const paged = await request<TourscopeResults>(url, { method: 'GET' }, 'results page');
+        if (opts.discover) await writeDebug(`${tag}.page-${page}`, paged);
+        for (const f of paged?.payload?.flights ?? []) if (f.id) byId.set(f.id, f);
+      } catch (e) {
+        console.warn(`[fly4all] ${tag}: page ${page} failed:`, e instanceof Error ? e.message : e);
+      }
+    };
+
+    await fetchPage(1, pageSize);
+    // If the provider caps limit, walk the pages it advertised until we have them all.
+    const totalPages = Math.min(pagination?.totalPages ?? 1, 20);
+    for (let page = 2; page <= totalPages && byId.size < reportedTotal; page++) {
+      await fetchPage(page, pagination?.limit ?? 20);
+    }
+    flights = [...byId.values()];
+    complete = complete && flights.length >= reportedTotal;
+  }
+
+  const totalFlights = reportedTotal ?? (firstFlights.length || null);
   let offers = flights.map((f) => mapFlight(f, params)).filter((o): o is Fly4allOffer => !!o);
 
   if (!offers.length && flights.length) {
     // The response shape changed. Fall back to the generic extractor so searches keep working.
-    const captured: CapturedJson[] = [{ url: `${TOURSCOPE_API}/flights/search/${searchId}/results`, status: 200, body: last }];
+    const captured: CapturedJson[] = [{ url: resultsUrl, status: 200, body: last }];
     offers = extractOffers(captured, params, deepLink(params)).map((o) => ({ ...o, id: offerId(params, o) }));
     if (opts.discover) await writeDebug(`${tag}.extracted`, offers);
   }
