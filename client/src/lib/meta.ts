@@ -4,7 +4,7 @@ import type { Airport, HotelCity } from './types';
 
 let airportsP: Promise<Airport[]> | undefined;
 
-export const loadAirports = () => (airportsP ??= api.get<Airport[]>('/meta/airports').then((d) => d ?? []));
+export const loadAirports = () => (airportsP ??= api.get<Airport[]>('/meta/airports', { cache: 'no-store' }).then((d) => d ?? []));
 
 export function useAirports() {
   const [a, setA] = useState<Airport[]>([]);
