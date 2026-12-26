@@ -82,7 +82,7 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
   const [tab, setTab] = useState(tabProp ?? 'flights');
   const today = todayStr();
 
-  const [round, setRound] = useState(flight ? !!flight.returnDate || !flight.date : true);
+  const [round, setRound] = useState(flight ? !!flight.returnDate : false);
   const [f, setF] = useState({
     from: flight?.from ?? 'BGW', to: flight?.to ?? '', date: flight?.date ?? addDays(today, 14), ret: flight?.returnDate ?? addDays(flight?.date ?? today, flight?.date ? 7 : 21),
     adults: flight?.adults ?? 1, children: flight?.children ?? 0, infants: flight?.infants ?? 0,
@@ -136,8 +136,8 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
       {tab === 'flights' ? (
         <form onSubmit={(e) => { e.preventDefault(); submitFlights(); }} noValidate>
           <div className="trip-type" role="radiogroup" aria-label={tr('نوع الرحلة', 'Trip type')}>
-            <label><input type="radio" name="tt" checked={round} onChange={() => setRound(true)} />{tr('ذهاب وعودة', 'Round trip')}</label>
             <label><input type="radio" name="tt" checked={!round} onChange={() => setRound(false)} />{tr('ذهاب فقط', 'One way')}</label>
+            <label><input type="radio" name="tt" checked={round} onChange={() => setRound(true)} />{tr('ذهاب وعودة', 'Round trip')}</label>
           </div>
           <div className="sb-grid flights">
             <div className="from-to">
