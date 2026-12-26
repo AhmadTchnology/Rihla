@@ -46,7 +46,7 @@ export default function Home() {
       <section className="section">
         <div className="container">
           <div className="section-head">
-            <div><h2>{tr('وجهات من بغداد', 'Popular from Baghdad')}</h2><p className="muted">{tr('أرخص سعر ذهاب فقط وجدناه خلال الأشهر القادمة.', 'Lowest one-way fare we found for the coming months.')}</p></div>
+            <div><h2>{tr('وجهات من بغداد', 'Popular from Baghdad')}</h2><p className="muted">{tr('الأسعار تظهر عند توفرها، ويمكنك البحث عن أي وجهة.', 'Fares appear when available; you can search for any destination.')}</p></div>
             <Link to="/flights" className="link-more">{tr('كل الوجهات', 'All destinations')}</Link>
           </div>
           <div className="dest-grid">
@@ -55,7 +55,9 @@ export default function Home() {
                 onClick={() => nav(`/flights?${qs({ from: 'BGW', to: d.code, date: d0, adults: 1, children: 0, infants: 0 })}`)}>
                 <span className="dest-name">{pick(d, 'city')}</span>
                 <span className="dest-country">{pick(d, 'country')}</span>
-                {d.from && <span className="dest-price">{tr('من', 'from')} <b className="num">{money(d.from)}</b></span>}
+                {d.from != null
+                  ? <span className="dest-price">{tr('من', 'from')} <b className="num">{money(d.from)}</b></span>
+                  : <span className="dest-price">{tr('ابحث عن الأسعار', 'Search fares')}</span>}
               </button>
             ) : <div key={i} className="skel dest-skel" />)}
           </div>
