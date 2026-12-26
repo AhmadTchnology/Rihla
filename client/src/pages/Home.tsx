@@ -3,6 +3,7 @@ import { BadgeCheck, Headset, Receipt, Wallet, Users, Percent, FileSpreadsheet, 
 import { HeroSlides } from '../components/HeroSlides';
 import { SearchBox } from '../components/SearchBox';
 import { api, qs, useAsync } from '../lib/api';
+import { useAirports } from '../lib/meta';
 import { useI18n, addDays, todayStr } from '../lib/i18n';
 
 interface Dest { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; from: number | null }
@@ -11,9 +12,18 @@ interface HomeData { destinations: Dest[]; hotels: unknown[]; hotelsSoon?: boole
 export default function Home() {
   const { tr, pick, money, lang } = useI18n();
   const nav = useNavigate();
+  const airports = useAirports();
   const { data } = useAsync(() => api.get<HomeData>('/content/home'), []);
   // A proxy hiccup can return an empty/non-JSON body (api.ts then yields []); never assume the shape.
-  const destinations = Array.isArray(data?.destinations) ? data.destinations : null;
+  const cachedDestinations = Array.isArray(data?.destinations) ? data.destinations : null;
+  const destinations = cachedDestinations && [
+    ...cachedDestinations,
+    ...['BEY', 'IKA', 'MHD', 'SYZ', 'IFN'].flatMap((code) => {
+      if (cachedDestinations.some((d) => d.code === code)) return [];
+      const a = airports.find((candidate) => candidate.code === code);
+      return a ? [{ code: a.code, cityEn: a.cityEn, cityAr: a.cityAr, countryEn: a.countryEn, countryAr: a.countryAr, from: null }] : [];
+    }),
+  ];
   const Arrow = lang === 'ar' ? ArrowLeft : ArrowRight;
   const d0 = addDays(todayStr(), 21);
 
@@ -46,7 +56,7 @@ export default function Home() {
       <section className="section">
         <div className="container">
           <div className="section-head">
-            <div><h2>{tr('وجهات من بغداد', 'Popular from Baghdad')}</h2><p className="muted">{tr('أرخص سعر ذهاب فقط وجدناه خلال الأشهر القادمة.', 'Lowest one-way fare we found for the coming months.')}</p></div>
+            <div><h2>{tr('وجهات من بغداد', 'Popular from Baghdad')}</h2><p className="muted">{tr('الأسعار تظهر عند توفرها، ويمكنك البحث عن أي وجهة.', 'Fares appear when available; you can search for any destination.')}</p></div>
             <Link to="/flights" className="link-more">{tr('كل الوجهات', 'All destinations')}</Link>
           </div>
           <div className="dest-grid">
@@ -55,7 +65,9 @@ export default function Home() {
                 onClick={() => nav(`/flights?${qs({ from: 'BGW', to: d.code, date: d0, adults: 1, children: 0, infants: 0 })}`)}>
                 <span className="dest-name">{pick(d, 'city')}</span>
                 <span className="dest-country">{pick(d, 'country')}</span>
-                {d.from && <span className="dest-price">{tr('من', 'from')} <b className="num">{money(d.from)}</b></span>}
+                {d.from != null
+                  ? <span className="dest-price">{tr('من', 'from')} <b className="num">{money(d.from)}</b></span>
+                  : <span className="dest-price">{tr('ابحث عن الأسعار', 'Search fares')}</span>}
               </button>
             ) : <div key={i} className="skel dest-skel" />)}
           </div>

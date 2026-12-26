@@ -37,6 +37,18 @@ search.get('/content/home', async (_req, res) => {
       from: r.from == null ? null : round2(r.from * (1 + settings.flightsAdjustPct / 100)),
     };
   });
+  // Keep requested regional destinations discoverable on the home page even before
+  // a Baghdad fare has been cached; the cards link to normal live flight search.
+  const visibleCodes = new Set(destinations.map((d) => d.code));
+  for (const code of ['BEY', 'IKA', 'MHD', 'SYZ', 'IFN']) {
+    const a = airports.find((x) => x.code === code);
+    if (a && !visibleCodes.has(code)) {
+      destinations.push({
+        code: a.code, cityEn: a.cityEn, cityAr: a.cityAr,
+        countryEn: a.countryEn, countryAr: a.countryAr, from: null,
+      });
+    }
+  }
   res.set('Cache-Control', 'public, max-age=60');
   res.json({ destinations, hotels: [], hotelsSoon: true });
 });
