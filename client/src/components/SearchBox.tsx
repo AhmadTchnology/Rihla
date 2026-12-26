@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+﻿import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, BedDouble, CalendarDays, MapPin, Minus, Plane, PlaneTakeoff, Plus, Search, Users } from 'lucide-react';
+import { ArrowLeftRight, BedDouble, CalendarDays, ChevronLeft, ChevronRight, MapPin, Minus, Plane, PlaneTakeoff, Plus, Search, Users } from 'lucide-react';
 import { useI18n, todayStr, addDays } from '../lib/i18n';
 import { qs } from '../lib/api';
 import { useAirports, useHotelCities } from '../lib/meta';
@@ -56,6 +56,105 @@ function Combo({ label, value, onChange, options, placeholder, icon, error }: {
   );
 }
 
+const isoDate = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+const parseIso = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return { y, m: m || 1, d: d || 1 }; };
+
+function DateField({ label, value, min, onChange, disabled, error, placeholder }: {
+  label: string; value: string; min?: string; onChange: (v: string) => void; disabled?: boolean; error?: string; placeholder?: string;
+}) {
+  const { lang, date: fmtDate, tr } = useI18n();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useClickAway(ref, () => setOpen(false), open);
+  const today = todayStr();
+  const selected = value && (!min || value >= min) ? value : '';
+  const base = parseIso(selected || min || today);
+  const [view, setView] = useState({ y: base.y, m: base.m });
+  const id = useRef(`df${Math.random().toString(36).slice(2, 7)}`).current;
+
+  const openPop = () => {
+    if (disabled) return;
+    const b = parseIso(selected || min || today);
+    setView({ y: b.y, m: b.m });
+    setOpen((o) => !o);
+  };
+  const PrevIcon = lang === 'ar' ? ChevronRight : ChevronLeft;
+  const NextIcon = lang === 'ar' ? ChevronLeft : ChevronRight;
+
+  const monthLabel = new Intl.DateTimeFormat(lang === 'ar' ? 'ar-IQ-u-nu-latn' : 'en-GB', { month: 'long', year: 'numeric' }).format(new Date(view.y, view.m - 1, 1));
+  const weekDays = useMemo(() => {
+    const loc = lang === 'ar' ? 'ar-IQ-u-nu-latn' : 'en-GB';
+    return Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(loc, { weekday: 'short' }).format(new Date(2024, 0, 7 + i)));
+  }, [lang]);
+
+  const firstDow = new Date(view.y, view.m - 1, 1).getDay(); // 0=Sun
+  const daysInMonth = new Date(view.y, view.m, 0).getDate();
+  const prevDays = new Date(view.y, view.m - 1, 0).getDate();
+  const cells: { iso: string; day: number; outside: boolean }[] = [];
+  for (let i = 0; i < 42; i++) {
+    const dayNum = i - firstDow + 1;
+    if (dayNum < 1) {
+      const d = prevDays + dayNum;
+      const pm = view.m === 1 ? 12 : view.m - 1;
+      const py = view.m === 1 ? view.y - 1 : view.y;
+      cells.push({ iso: isoDate(py, pm, d), day: d, outside: true });
+    } else if (dayNum > daysInMonth) {
+      const d = dayNum - daysInMonth;
+      const nm = view.m === 12 ? 1 : view.m + 1;
+      const ny = view.m === 12 ? view.y + 1 : view.y;
+      cells.push({ iso: isoDate(ny, nm, d), day: d, outside: true });
+    } else {
+      cells.push({ iso: isoDate(view.y, view.m, dayNum), day: dayNum, outside: false });
+    }
+  }
+
+  const moveMonth = (delta: number) => {
+    const d = new Date(view.y, view.m - 1 + delta, 1);
+    setView({ y: d.getFullYear(), m: d.getMonth() + 1 });
+  };
+
+  return (
+    <div className="field date-field" ref={ref}>
+      <span className="lbl" id={id}>{label}</span>
+      <button type="button" className="input date-trigger" aria-labelledby={id} aria-haspopup="dialog" aria-expanded={open}
+        aria-invalid={!!error} disabled={disabled} onClick={openPop}>
+        <CalendarDays size={18} />
+        <span data-placeholder={!selected || undefined}>{selected ? fmtDate(selected, 'short') : (placeholder ?? tr('اختر التاريخ', 'Choose date'))}</span>
+      </button>
+      {error && <span className="err">{error}</span>}
+      {open && !disabled && (
+        <div className="pop date-pop" role="dialog" aria-label={label}>
+          <div className="date-head">
+            <button type="button" className="date-nav" onClick={() => moveMonth(-1)} aria-label={tr('الشهر السابق', 'Previous month')}>
+              <PrevIcon size={16} />
+            </button>
+            <div className="date-month">{monthLabel}</div>
+            <button type="button" className="date-nav" onClick={() => moveMonth(1)} aria-label={tr('الشهر التالي', 'Next month')}>
+              <NextIcon size={16} />
+            </button>
+          </div>
+          <div className="date-week">{weekDays.map((w, i) => <span key={i}>{w}</span>)}</div>
+          <div className="date-grid" role="grid">
+            {cells.map((c) => {
+              const isMinBlocked = !!min && c.iso < min;
+              const isSelected = c.iso === selected;
+              const isToday = c.iso === today;
+              return (
+                <button key={c.iso} type="button" role="gridcell" className="date-cell"
+                  data-outside={c.outside || undefined} data-selected={isSelected || undefined} data-today={isToday || undefined}
+                  disabled={isMinBlocked} aria-pressed={isSelected} aria-label={c.iso}
+                  onClick={() => { onChange(c.iso); setOpen(false); }}>
+                  {c.day}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Counter({ label, sub, value, min, max, onChange }: { label: string; sub?: string; value: number; min: number; max: number; onChange: (n: number) => void }) {
   return (
     <div className="counter">
@@ -68,7 +167,6 @@ function Counter({ label, sub, value, min, max, onChange }: { label: string; sub
     </div>
   );
 }
-
 export interface FlightInit { from?: string; to?: string; date?: string; returnDate?: string; adults?: number; children?: number; infants?: number }
 export interface HotelInit { cityId?: string; checkIn?: string; checkOut?: string; rooms?: number; guests?: number }
 
@@ -145,19 +243,10 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
               <button type="button" className="swap" onClick={() => f.to && setF({ ...f, from: f.to, to: f.from })} aria-label={tr('تبديل', 'Swap')}><ArrowLeftRight size={16} /></button>
               <Combo label={tr('إلى', 'To')} value={f.to} onChange={(v) => setF({ ...f, to: v })} options={airportOpts} placeholder={tr('إلى أين؟', 'Where to?')} icon={<MapPin size={18} />} error={errs.to} />
             </div>
-            <div className="field">
-              <label htmlFor="dep">{tr('المغادرة', 'Depart')}</label>
-              <div className="input-icon"><CalendarDays size={18} />
-                <input id="dep" type="date" min={today} value={f.date} aria-invalid={!!errs.date}
-                  onChange={(e) => setF({ ...f, date: e.target.value, ret: f.ret < e.target.value ? addDays(e.target.value, 7) : f.ret })} /></div>
-              {errs.date && <span className="err">{errs.date}</span>}
-            </div>
-            <div className="field" style={{ opacity: round ? 1 : 0.45 }}>
-              <label htmlFor="ret">{tr('العودة', 'Return')}</label>
-              <div className="input-icon"><CalendarDays size={18} />
-                <input id="ret" type="date" min={f.date} value={round ? f.ret : ''} disabled={!round} aria-invalid={!!errs.ret} onChange={(e) => setF({ ...f, ret: e.target.value })} /></div>
-              {errs.ret && <span className="err">{errs.ret}</span>}
-            </div>
+            <DateField label={tr('المغادرة', 'Depart')} value={f.date} min={today} error={errs.date}
+              onChange={(v) => setF({ ...f, date: v, ret: f.ret < v ? addDays(v, 7) : f.ret })} />
+            <DateField label={tr('العودة', 'Return')} value={round ? f.ret : ''} min={f.date} disabled={!round} error={errs.ret}
+              placeholder={tr('اختر تاريخ العودة', 'Choose return date')} onChange={(v) => setF({ ...f, ret: v })} />
             <div className="field" ref={paxRef}>
               <span className="lbl" id="paxl">{tr('المسافرون', 'Travelers')}</span>
               <button type="button" className="input pax-btn" aria-haspopup="dialog" aria-expanded={paxOpen} aria-labelledby="paxl" onClick={() => setPaxOpen(!paxOpen)}>
@@ -180,19 +269,10 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
         <form onSubmit={(e) => { e.preventDefault(); submitHotels(); }} noValidate>
           <div className="sb-grid hotels">
             <Combo label={tr('الوجهة', 'Destination')} value={h.cityId} onChange={(v) => setH({ ...h, cityId: v })} options={cityOpts} placeholder={tr('مدينة أو منطقة', 'City or area')} icon={<MapPin size={18} />} error={errs.city} />
-            <div className="field">
-              <label htmlFor="ci">{tr('الوصول', 'Check-in')}</label>
-              <div className="input-icon"><CalendarDays size={18} />
-                <input id="ci" type="date" min={today} value={h.checkIn} aria-invalid={!!errs.checkIn}
-                  onChange={(e) => setH({ ...h, checkIn: e.target.value, checkOut: h.checkOut <= e.target.value ? addDays(e.target.value, 3) : h.checkOut })} /></div>
-              {errs.checkIn && <span className="err">{errs.checkIn}</span>}
-            </div>
-            <div className="field">
-              <label htmlFor="co">{tr('المغادرة', 'Check-out')}</label>
-              <div className="input-icon"><CalendarDays size={18} />
-                <input id="co" type="date" min={addDays(h.checkIn, 1)} value={h.checkOut} aria-invalid={!!errs.checkOut} onChange={(e) => setH({ ...h, checkOut: e.target.value })} /></div>
-              {errs.checkOut && <span className="err">{errs.checkOut}</span>}
-            </div>
+            <DateField label={tr('الوصول', 'Check-in')} value={h.checkIn} min={today} error={errs.checkIn}
+              onChange={(v) => setH({ ...h, checkIn: v, checkOut: h.checkOut <= v ? addDays(v, 3) : h.checkOut })} />
+            <DateField label={tr('المغادرة', 'Check-out')} value={h.checkOut} min={addDays(h.checkIn, 1)} error={errs.checkOut}
+              onChange={(v) => setH({ ...h, checkOut: v })} />
             <div className="field" ref={paxRef}>
               <span className="lbl" id="gl">{tr('الغرف والضيوف', 'Rooms and guests')}</span>
               <button type="button" className="input pax-btn" aria-haspopup="dialog" aria-expanded={paxOpen} aria-labelledby="gl" onClick={() => setPaxOpen(!paxOpen)}>
