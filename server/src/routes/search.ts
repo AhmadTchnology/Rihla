@@ -11,7 +11,8 @@ import { cheapestByDestination } from '../scrapers/fly4all/cache';
 export const search = Router();
 
 search.get('/meta/airports', (_req, res) => {
-  res.set('Cache-Control', 'public, max-age=86400');
+  // Short TTL so newly supported destinations reach returning visitors promptly.
+  res.set('Cache-Control', 'public, max-age=300');
   res.json(airports);
 });
 

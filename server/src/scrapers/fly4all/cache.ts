@@ -227,7 +227,7 @@ export async function deleteWatchRoute(from: string, to: string): Promise<boolea
 }
 
 /** Popular routes from Iraq, used to seed an empty watch list so a fresh install has fares to show. */
-const DEFAULT_ROUTES = 'BGW-IST,BGW-DXB,BGW-DOH,BGW-AMM,BGW-CAI,BGW-BEY,BGW-AYT,EBL-IST,EBL-DXB,NJF-IST,NJF-DXB,BSR-IST,BSR-DXB,ISU-IST';
+const DEFAULT_ROUTES = 'BGW-IST,BGW-DXB,BGW-DOH,BGW-AMM,BGW-CAI,BGW-BEY,BGW-AYT,BGW-IKA,BGW-MHD,BGW-SYZ,EBL-IST,EBL-DXB,EBL-BEY,EBL-IKA,NJF-IST,NJF-DXB,NJF-BEY,NJF-IKA,NJF-MHD,BSR-IST,BSR-DXB,BSR-BEY,BSR-MHD,ISU-IST,ISU-IKA';
 
 export async function seedWatchRoutes(validCodes: Set<string>): Promise<number> {
   if (process.env.FLY4ALL_SEED_ROUTES === 'false') return 0;

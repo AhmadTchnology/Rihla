@@ -18,7 +18,7 @@ function Combo({ label, value, onChange, options, placeholder, icon, error }: {
   const sel = options.find((o) => o.value === value);
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (s ? options.filter((o) => o.search.includes(s)) : options).slice(0, 8);
+    return (s ? options.filter((o) => o.search.includes(s)) : options).slice(0, 20);
   }, [q, options]);
 
   const pick = (o: Opt) => { onChange(o.value); setOpen(false); setQ(''); };
