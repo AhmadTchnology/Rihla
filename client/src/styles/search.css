@@ -1,6 +1,6 @@
 /* Hero */
-.hero { position: relative; min-height: min(100svh, 840px); display: flex; align-items: flex-end; color: #fff; overflow: hidden; background: #0d2a38; }
-.hero-bg { position: absolute; inset: 0; }
+.hero { position: relative; min-height: min(100svh, 840px); display: flex; align-items: flex-end; color: #fff; overflow: visible; background: #0d2a38; }
+.hero-bg { position: absolute; inset: 0; overflow: hidden; }
 .hero-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(6, 28, 40, .82) 0%, rgba(6, 28, 40, .2) 55%, rgba(6, 28, 40, .55) 100%); }
 .hero-slide { position: absolute; inset: 0; opacity: 0; transition: opacity 1.3s ease; }
 .hero-slide[data-active='true'] { opacity: 1; }
@@ -24,9 +24,11 @@
 .tabs button[aria-selected='true'] { color: var(--teal-dark); }
 .tab-ink { position: absolute; z-index: 0; inset-block: 4px; width: calc(50% - 6px); background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(16, 37, 47, .14); inset-inline-start: 4px; transition: inset-inline-start .25s cubic-bezier(.4, 0, .2, 1); }
 .tabs[data-tab='hotels'] .tab-ink { inset-inline-start: calc(50% + 2px); }
-.trip-type { display: flex; gap: 1.25rem; margin-bottom: .75rem; font-size: .93rem; }
-.trip-type label { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; }
-.trip-type input { accent-color: var(--teal); width: 17px; height: 17px; }
+.trip-type { display: flex; gap: .6rem; margin-bottom: .85rem; font-size: .93rem; flex-wrap: wrap; }
+.trip-type label { display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; padding: .45rem .9rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink-2); font-weight: 600; transition: border-color .15s, color .15s, background-color .15s, box-shadow .15s; }
+.trip-type label:hover { border-color: #c5d0d6; color: var(--ink); }
+.trip-type label:has(input:checked) { color: var(--teal-dark); border-color: rgba(10, 124, 152, .35); background: var(--teal-soft); box-shadow: inset 0 0 0 1px rgba(10, 124, 152, .1); }
+.trip-type input { accent-color: var(--teal); width: 16px; height: 16px; margin: 0; }
 .sb-grid { display: grid; gap: .75rem; align-items: end; }
 .sb-grid.flights { grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr) auto; }
 .sb-grid.hotels { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr) auto; }
@@ -42,8 +44,8 @@
 .pax-btn { display: flex; align-items: center; gap: .6rem; background: #fff; text-align: start; cursor: pointer; }
 .pax-btn svg { color: var(--ink-3); flex: none; }
 .pax-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pop { position: absolute; inset-inline-start: 0; top: calc(100% + 6px); min-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 36px rgba(16, 37, 47, .18); z-index: 40; animation: pop .14s ease-out; color: var(--ink); }
-.combo-list { padding: .35rem; margin: 0; min-width: min(360px, 90vw); }
+.pop { position: absolute; inset-inline-start: 0; top: calc(100% + 6px); min-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 36px rgba(16, 37, 47, .18); z-index: 70; animation: pop .14s ease-out; color: var(--ink); }
+.combo-list { padding: .35rem; margin: 0; min-width: min(360px, 90vw); max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; }
 .combo-list li { display: flex; gap: .65rem; align-items: center; padding: .55rem .65rem; border-radius: 8px; cursor: pointer; }
 .combo-list li[data-hi='true'] { background: var(--teal-soft); }
 .combo-list li svg { color: var(--ink-3); flex: none; }
@@ -72,5 +74,8 @@
   .hero-inner { padding-block: calc(var(--nav-h) + 1.5rem) 3.5rem; }
   .hero-cap { display: none; }
 }
-.input-icon > input[type='date'] { position: relative; }
+.input-icon > input[type='date'] { position: relative; color-scheme: light; }
 .input-icon > input[type='date']::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.input-icon > input[type='date']::-webkit-datetime-edit { color: var(--ink); font-family: var(--font); }
+.input-icon > input[type='date']::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+.input-icon > input[type='date']:disabled { color: var(--ink-3); background: #f8fafb; cursor: not-allowed; }
