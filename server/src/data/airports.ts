@@ -23,6 +23,7 @@ export const airports: Airport[] = [
   A('ISU', 'Sulaymaniyah', 'السليمانية', 'Iraq', 'العراق', 'Sulaymaniyah International', 35.56, 45.31, 3),
   A('IST', 'Istanbul', 'إسطنبول', 'Türkiye', 'تركيا', 'Istanbul Airport', 41.26, 28.74, 3),
   A('AYT', 'Antalya', 'أنطاليا', 'Türkiye', 'تركيا', 'Antalya Airport', 36.9, 30.8, 3),
+  A('SAW', 'Istanbul (Sabiha)', 'إسطنبول (صبيحة)', 'Türkiye', 'تركيا', 'Sabiha Gökçen International', 40.97, 28.75, 3),
   A('DXB', 'Dubai', 'دبي', 'UAE', 'الإمارات', 'Dubai International', 25.25, 55.36, 4),
   A('DOH', 'Doha', 'الدوحة', 'Qatar', 'قطر', 'Hamad International', 25.27, 51.61, 3),
   A('CAI', 'Cairo', 'القاهرة', 'Egypt', 'مصر', 'Cairo International', 30.11, 31.4, 2),
@@ -42,6 +43,17 @@ export const airports: Airport[] = [
   A('LHR', 'London', 'لندن', 'United Kingdom', 'بريطانيا', 'Heathrow', 51.47, -0.45, 0),
   A('CDG', 'Paris', 'باريس', 'France', 'فرنسا', 'Charles de Gaulle', 49.01, 2.55, 1),
   A('FRA', 'Frankfurt', 'فرانكفورت', 'Germany', 'ألمانيا', 'Frankfurt Airport', 50.03, 8.57, 1),
+  A('OSL', 'Oslo', 'أوسโล', 'Norway', 'نرويج', 'Oslo Gardermoen', 59.65, 10.62, 1),
+  A('WAW', 'Warsaw', 'وارسو', 'Poland', 'بولندا', 'Warsaw Chopin', 52.17, 20.97, 1),
+  A('AMS', 'Amsterdam', 'أمستردام', 'Netherlands', 'هولندا', 'Amsterdam Schiphol', 52.31, 4.76, 1),
+  A('MAD', 'Madrid', 'م드리ده', 'Spain', 'إسبانيا', 'Adolfo Suárez Madrid–Barajas', 40.47, -3.57, 1),
+  A('FCO', 'Rome', 'روما', 'Italy', 'إيطاليا', 'Leonardo da Vinci–Fiumicino', 41.80, 12.24, 1),
+  A('BCN', 'Barcelona', 'برشلونة', 'Spain', 'إسبانيا', 'Barcelona–El Prat', 41.29, 2.08, 1),
+  A('VIE', 'Vienna', 'فيينا', 'Austria', 'النمسا', 'Vienna International', 48.11, 16.57, 1),
+  A('ZRH', 'Zurich', 'زيوريخ', 'Switzerland', 'سويسرا', 'Zurich Airport', 47.45, 8.57, 1),
+  A('MCT', 'Muscat', 'موسكات', 'Oman', 'عمان', 'Muscat International', 23.57, 58.27, 1),
+  A('LIS', 'Lisbon', ' لشبونة', 'Portugal', 'البرتغال', 'Lisbon Portela', 38.77, -9.13, 0),
+  A('HEL', 'Helsinki', 'هلسنكي', 'Finland', 'فنلندا', 'Helsinki Vantaa', 60.32, 24.57, 2),
 ];
 
 export const airportByCode = new Map(airports.map((a) => [a.code, a]));

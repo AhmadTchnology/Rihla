@@ -2,14 +2,14 @@
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeftRight, BedDouble, CalendarDays, ChevronLeft, ChevronRight, MapPin, Minus, Plane, PlaneTakeoff, Plus, Search, Users } from 'lucide-react';
 import { useI18n, todayStr, addDays } from '../lib/i18n';
-import { qs } from '../lib/api';
+import { api, qs } from '../lib/api';
 import { useAirports, useHotelCities } from '../lib/meta';
 import { useClickAway } from './ui';
 
 interface Opt { value: string; label: string; sub: string; search: string }
 
-function Combo({ label, value, onChange, options, placeholder, icon, error }: {
-  label: string; value: string; onChange: (v: string) => void; options: Opt[]; placeholder: string; icon: ReactNode; error?: string;
+function Combo({ label, value, onChange, options, placeholder, icon, error, onType }: {
+  label: string; value: string; onChange: (v: string) => void; options: Opt[]; placeholder: string; icon: ReactNode; error?: string; onType?: (v: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -31,7 +31,7 @@ function Combo({ label, value, onChange, options, placeholder, icon, error }: {
           id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-l`} aria-autocomplete="list" autoComplete="off"
           placeholder={placeholder} value={open ? q : sel?.label ?? ''} aria-invalid={!!error}
           onFocus={(e) => { setOpen(true); setQ(''); setHi(0); e.currentTarget.select(); }}
-          onChange={(e) => { setQ(e.target.value); setHi(0); setOpen(true); }}
+          onChange={(e) => { const v = e.target.value; setQ(v); setHi(0); setOpen(true); if (onType && /^[A-Za-z]{3}$/.test(v.trim())) onType(v.trim().toUpperCase()); }}
           onBlur={() => setOpen(false)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, list.length - 1)); }
@@ -191,24 +191,59 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
   const paxRef = useRef<HTMLDivElement>(null);
   useClickAway(paxRef, () => setPaxOpen(false), paxOpen);
 
-  const airportOpts: Opt[] = airports.map((a) => ({
-    value: a.code, label: `${lang === 'ar' ? a.cityAr : a.cityEn} (${a.code})`, sub: `${a.nameEn}, ${lang === 'ar' ? a.countryAr : a.countryEn}`,
-    search: `${a.code} ${a.cityEn} ${a.cityAr} ${a.countryEn} ${a.countryAr} ${a.nameEn}`.toLowerCase(),
-  }));
+  // Custom IATA code support: codes typed into a combo that are not in the
+  // local airport list are verified against the /api/airports/check endpoint.
+  const codeCache = useRef(new Map<string, boolean>());
+  const [shatiOpts, setShatiOpts] = useState<Opt[]>([]);
+  const checkAirportCode = async (code: string): Promise<boolean> => {
+    const c = code.toUpperCase();
+    if (codeCache.current.has(c)) return codeCache.current.get(c)!;
+    let ok = false;
+    try {
+      const r = await api.get<{ fromLocal?: boolean; fromShati?: boolean }>(`/airports/check?q=${encodeURIComponent(c)}`);
+      ok = !!(r && (r.fromLocal || r.fromShati));
+    } catch { ok = false; }
+    codeCache.current.set(c, ok);
+    return ok;
+  };
+
+  const airportOpts: Opt[] = [
+    ...airports.map((a) => ({
+      value: a.code, label: `${lang === 'ar' ? a.cityAr : a.cityEn} (${a.code})`, sub: `${a.nameEn}, ${lang === 'ar' ? a.countryAr : a.countryEn}`,
+      search: `${a.code} ${a.cityEn} ${a.cityAr} ${a.countryEn} ${a.countryAr} ${a.nameEn}`.toLowerCase(),
+    })),
+    ...shatiOpts,
+  ];
   const cityOpts: Opt[] = cities.map((c) => ({
     value: c.id, label: lang === 'ar' ? c.ar : c.en, sub: lang === 'ar' ? c.countryAr : c.countryEn, search: `${c.en} ${c.ar} ${c.countryEn} ${c.countryAr}`.toLowerCase(),
   }));
 
   const paxTotal = f.adults + f.children + f.infants;
 
-  const submitFlights = () => {
+  const submitFlights = async () => {
+    const known = new Set(airports.map((a) => a.code));
     const e: Record<string, string> = {};
+    // Codes that are not in the local list must be verified against the
+    // Shati API via /api/airports/check before the search can proceed.
+    for (const side of ['from', 'to']) {
+      const code = side === 'from' ? f.from : f.to;
+      if (code && /^[A-Z]{3}$/.test(code) && !known.has(code) && !(await checkAirportCode(code))) {
+        e[side] = tr('رمز مطار غير معروف أو غير متاح', 'Unknown or unavailable airport code');
+      }
+    }
     if (!f.to) e.to = tr('اختر وجهة السفر', 'Choose a destination');
     else if (f.to === f.from) e.to = tr('الوجهة يجب أن تختلف عن المغادرة', 'Destination must differ from origin');
     if (f.date < today) e.date = tr('التاريخ في الماضي', 'Date is in the past');
     if (round && f.ret < f.date) e.ret = tr('العودة قبل المغادرة', 'Return is before departure');
     setErrs(e);
     if (Object.keys(e).length) return;
+    // Show verified custom codes as selectable options.
+    for (const side of ['from', 'to']) {
+      const code = side === 'from' ? f.from : f.to;
+      if (code && !known.has(code) && !shatiOpts.some((o) => o.value === code)) {
+        setShatiOpts((p) => [...p, { value: code, label: code, sub: tr('متاح عبر Shati', 'Verified via Shati'), search: code }]);
+      }
+    }
     nav(`${base ?? ''}/flights?${qs({ from: f.from, to: f.to, date: f.date, ret: round ? f.ret : undefined, adults: f.adults, children: f.children, infants: f.infants })}`);
   };
   const submitHotels = () => {
@@ -239,9 +274,9 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
           </div>
           <div className="sb-grid flights">
             <div className="from-to">
-              <Combo label={tr('من', 'From')} value={f.from} onChange={(v) => setF({ ...f, from: v })} options={airportOpts} placeholder={tr('مدينة أو مطار', 'City or airport')} icon={<PlaneTakeoff size={18} />} />
+              <Combo label={tr('من', 'From')} value={f.from} onChange={(v) => setF({ ...f, from: v })} options={airportOpts} placeholder={tr('مدينة أو مطار', 'City or airport')} icon={<PlaneTakeoff size={18} />} error={errs.from} onType={(c) => setF({ ...f, from: c })} />
               <button type="button" className="swap" onClick={() => f.to && setF({ ...f, from: f.to, to: f.from })} aria-label={tr('تبديل', 'Swap')}><ArrowLeftRight size={16} /></button>
-              <Combo label={tr('إلى', 'To')} value={f.to} onChange={(v) => setF({ ...f, to: v })} options={airportOpts} placeholder={tr('إلى أين؟', 'Where to?')} icon={<MapPin size={18} />} error={errs.to} />
+              <Combo label={tr('إلى', 'To')} value={f.to} onChange={(v) => setF({ ...f, to: v })} options={airportOpts} placeholder={tr('إلى أين؟', 'Where to?')} icon={<MapPin size={18} />} error={errs.to} onType={(c) => setF({ ...f, to: c })} />
             </div>
             <DateField label={tr('المغادرة', 'Depart')} value={f.date} min={today} error={errs.date}
               onChange={(v) => setF({ ...f, date: v, ret: f.ret < v ? addDays(v, 7) : f.ret })} />

@@ -5,6 +5,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { ZodError } from 'zod';
 import { assertProductionConfig, config, databaseName } from './config';
+import airportCheckRouter from './routes/airports';
 import { runMigrations } from './db/migrate';
 import { pool } from './db/users';
 import { HttpError, loadViewer } from './lib/auth';
@@ -63,6 +64,7 @@ export function createApp() {
   app.use('/api/agency', agency);
   app.use('/api/admin', admin);
   app.use('/api/fly4all', fly4all);
+  app.use('/api/airports', airportCheckRouter);
   app.use('/api', search);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found', 'NOT_FOUND')));
 
