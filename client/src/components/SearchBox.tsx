@@ -223,14 +223,10 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
   const submitFlights = async () => {
     const known = new Set(airports.map((a) => a.code));
     const e: Record<string, string> = {};
-    // Codes that are not in the local list must be verified against the
-    // Shati API via /api/airports/check before the search can proceed.
-    for (const side of ['from', 'to']) {
-      const code = side === 'from' ? f.from : f.to;
-      if (code && /^[A-Z]{3}$/.test(code) && !known.has(code) && !(await checkAirportCode(code))) {
-        e[side] = tr('رمز مطار غير معروف أو غير متاح', 'Unknown or unavailable airport code');
-      }
-    }
+    // Run availability checks for typed codes that are not in the local
+    // list; the search itself is not blocked (the code is still used).
+    const customCodes = [f.from, f.to].filter((c) => c && /^[A-Z]{3}$/.test(c) && !known.has(c));
+    for (const c of customCodes) await checkAirportCode(c);
     if (!f.to) e.to = tr('اختر وجهة السفر', 'Choose a destination');
     else if (f.to === f.from) e.to = tr('الوجهة يجب أن تختلف عن المغادرة', 'Destination must differ from origin');
     if (f.date < today) e.date = tr('التاريخ في الماضي', 'Date is in the past');
@@ -238,10 +234,9 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
     setErrs(e);
     if (Object.keys(e).length) return;
     // Show verified custom codes as selectable options.
-    for (const side of ['from', 'to']) {
-      const code = side === 'from' ? f.from : f.to;
-      if (code && !known.has(code) && !shatiOpts.some((o) => o.value === code)) {
-        setShatiOpts((p) => [...p, { value: code, label: code, sub: tr('متاح عبر Shati', 'Verified via Shati'), search: code }]);
+    for (const code of customCodes) {
+      if (codeCache.current.get(code.toUpperCase())) {
+        setShatiOpts((p) => p.some((o) => o.value === code) ? p : [...p, { value: code, label: code, sub: tr('متاح عبر Shati', 'Verified via Shati'), search: code }]);
       }
     }
     nav(`${base ?? ''}/flights?${qs({ from: f.from, to: f.to, date: f.date, ret: round ? f.ret : undefined, adults: f.adults, children: f.children, infants: f.infants })}`);
