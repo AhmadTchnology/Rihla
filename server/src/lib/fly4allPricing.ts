@@ -42,5 +42,26 @@ export function quote(legs: number[], markupPercent: number, discountPercent: nu
   };
 }
 
+/**
+ * Shati API prices the whole passenger mix (adults, children and infants) directly, so the wholesale
+ * total comes from the provider rather than `legs * payingPax`. Applies the same admin raise and agency
+ * discount, with per-traveler rounding so displayed prices add up exactly.
+ */
+export function quoteShatiBase(baseTotal: number, markupPercent: number, discountPercent: number, pax: PaxCounts): PriceQuote {
+  const n = Math.max(1, pax.adults + pax.children + pax.infants);
+  const base = round2(baseTotal);
+  const publicPerPerson = round2((base / n) * (1 + markupPercent / 100));
+  const perPerson = round2(publicPerPerson * (1 - discountPercent / 100));
+  return {
+    base,
+    publicTotal: round2(publicPerPerson * n),
+    total: round2(perPerson * n),
+    perPerson,
+    publicPerPerson,
+    markupPercent,
+    discountPercent,
+  };
+}
+
 export const agencyDiscountFor = (viewer?: Viewer): number =>
   viewer?.user.role === 'agency' && viewer.agency?.status === 'active' ? viewer.agency.discountPct : 0;

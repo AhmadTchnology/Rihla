@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { config } from '../config';
 import { airports } from '../data/airports';
 import { bookings, toClientBooking } from '../db/fly4allBookings';
 import { getPricingSettings, setPricingSettings } from '../db/settings';
@@ -11,6 +12,7 @@ import {
 import { agencyDiscountFor, round2 } from '../lib/fly4allPricing';
 import { LIVE, search } from '../lib/fly4allSearch';
 import { emailChannel } from '../lib/mailer';
+import { shatiWalletBalance } from '../lib/shatiApi';
 import {
   dateStripPrices, deleteWatchRoute, listEntries, listWatchRoutes, recentRuns, setWatchRouteActive, upsertWatchRoute,
 } from '../scrapers/fly4all/cache';
@@ -82,7 +84,7 @@ router.get('/flights', limit(60, 60_000, 'fly4all-flights'), async (req, res) =>
   const p = pricer(settings.flightsAdjustPct, req.auth);
   const strip = await dateStripPrices(params.from, params.to, nearbyDates(params.date)).catch(() => []);
   res.json({
-    source: 'fly4all',
+    source: config.flightProvider,
     status: out.status,
     stale: out.status === 'stale',
     refreshing: out.refreshing,
@@ -113,11 +115,12 @@ router.post('/quote', limit(60, 60_000, 'fly4all-quote'), async (req, res) => {
   const isAgency = req.auth?.user.role === 'agency' && req.auth.agency?.status === 'active';
   if (b.adults + b.children > (isAgency ? 60 : 9)) throw new HttpError(400, `At most ${isAgency ? 60 : 9} travelers per booking`, 'TOO_MANY_PASSENGERS');
   if (b.infants > b.adults) throw new HttpError(400, 'Each infant needs an adult', 'BAD_PASSENGER');
-  const trip = await resolveTrip(b.offerId, b.returnOfferId);
+  const trip = await resolveTrip(b.offerId, b.returnOfferId, config.flightProvider === 'api' ? b : undefined);
   const q = await quoteTrip(trip, b, req.auth);
   res.json({
     total: q.total, perPerson: q.perPerson, publicTotal: q.publicTotal, publicPerPerson: q.publicPerPerson,
-    agencyRate: q.discountPercent > 0, currency: 'USD', infantsNotPriced: b.infants > 0,
+    agencyRate: q.discountPercent > 0, currency: 'USD',
+    infantsNotPriced: config.flightProvider !== 'api' && b.infants > 0,
   });
 });
 
@@ -163,14 +166,24 @@ router.post('/bookings/:ref/resend-email', requireRole('admin'), async (req, res
 });
 
 router.get('/status', requireRole('admin'), async (_req, res) => {
+  let database = '';
+  try { database = new URL(config.databaseUrl).pathname.replace(/^\//, ''); } catch { /* empty */ }
   res.json({
+    provider: config.flightProvider,
+    database,
+    shatiConfigured: !!process.env.SHATI_API_KEY,
     live: LIVE,
-    schedule: process.env.FLY4ALL_SCHEDULE === 'true',
+    schedule: config.flightProvider === 'scraper' && process.env.FLY4ALL_SCHEDULE === 'true',
     emailChannel: emailChannel(),
     adminNotifyEmail: !!process.env.ADMIN_NOTIFY_EMAIL,
     unsentBookingEmails: await bookings.unsentCount(),
     recentRuns: await recentRuns(30),
   });
+});
+
+router.get('/shati/wallet', requireRole('admin'), async (_req, res) => {
+  if (config.flightProvider !== 'api') throw new HttpError(404, 'Shati API is not active', 'NOT_FOUND');
+  res.json(await shatiWalletBalance());
 });
 
 router.get('/markup', requireRole('admin'), async (_req, res) => res.json(await getPricingSettings()));

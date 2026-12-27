@@ -87,7 +87,7 @@ export async function saveEntry(p: SearchParams, result: ScrapeResult): Promise<
            fetched_at = now(), expires_at = EXCLUDED.expires_at`,
         [o.id, p.from, p.to, p.date, o.airline, o.airlineLogo, o.flightNumbers,
           o.departAt, o.arriveAt, o.durationMinutes, o.stops, o.via, o.price, o.currency, o.deepLink,
-          BOOKING_MAX_AGE_MINUTES],
+          result.maxAgeMinutes ?? BOOKING_MAX_AGE_MINUTES],
       );
     }
     let removed = 0;

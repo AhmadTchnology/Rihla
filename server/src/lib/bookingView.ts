@@ -1,3 +1,4 @@
+import { config } from '../config';
 import type { BookingRecord, OfferSnapshot } from '../db/fly4allBookings';
 
 const mask = (s: string) => (s.length > 3 ? `${'•'.repeat(s.length - 3)}${s.slice(-3)}` : s);
@@ -25,7 +26,7 @@ export function publicBooking(b: BookingRecord) {
     total: b.finalPrice,
     currency: b.currency,
     payment: b.payment,
-    infantsNotPriced: b.pax.infants > 0,
+    infantsNotPriced: config.flightProvider !== 'api' && b.pax.infants > 0,
   };
 }
 
@@ -50,5 +51,6 @@ export function adminBooking(b: BookingRecord) {
     emailAttempts: b.emailAttempts,
     lastEmailError: b.lastEmailError,
     adminNotes: b.adminNotes,
+    shatiOrderIds: b.shatiOrderIds,
   };
 }
