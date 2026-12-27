@@ -35,7 +35,6 @@ function parse(q: Record<string, unknown>): SearchParams {
   const to = String(q.to ?? '').toUpperCase();
   const date = String(q.date ?? '');
   if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw new HttpError(400, 'Choose valid airports', 'BAD_INPUT');
-  if (!KNOWN.has(from) || !KNOWN.has(to)) throw new HttpError(400, 'We do not serve this airport yet', 'UNKNOWN_AIRPORT');
   if (from === to) throw new HttpError(400, 'Origin and destination must differ', 'BAD_INPUT');
   if (!validDate(date)) throw new HttpError(400, 'Choose a travel date from today up to 11 months ahead', 'BAD_DATE');
   return { from, to, date };

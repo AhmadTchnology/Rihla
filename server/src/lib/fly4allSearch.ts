@@ -44,8 +44,17 @@ function release(): void {
 
 async function fetchFromProvider(p: SearchParams): Promise<ScrapeResult> {
   if (config.flightProvider === 'api') {
-    const offers = await searchShatiFlights(p);
-    return { offers, complete: true, totalFlights: offers.length, maxAgeMinutes: 12 };
+    try {
+      const offers = await searchShatiFlights(p);
+      return { offers, complete: true, totalFlights: offers.length, maxAgeMinutes: 12 };
+    } catch (e: any) {
+      // Invalid location codes (e.g. a code that is not an IATA code)
+      // mean "no flights", not a search failure.
+      if (e?.code === '1020022' || /invalid \(/.test(String(e?.message ?? ''))) {
+        return { offers: [], complete: true, totalFlights: 0, maxAgeMinutes: 12 };
+      }
+      throw e;
+    }
   }
   return scrapeFlights(p);
 }
