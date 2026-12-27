@@ -45,7 +45,7 @@ function flightBlock(o: OfferSnapshot, label: string): string {
     ${row('Departure', esc(when(o.departAt)))}
     ${row('Arrival', esc(when(o.arriveAt)))}
     ${row('Stops', esc(o.stops ?? '-'))}
-    ${row('Fly4all link', `<a href="${esc(o.deepLink)}">${esc(o.deepLink)}</a>`)}
+    ${o.deepLink ? row('Fly4all link', `<a href="${esc(o.deepLink)}">${esc(o.deepLink)}</a>`) : ''}
     ${row('Offer ID', esc(o.id))}
   </table>`;
 }
@@ -58,21 +58,25 @@ function paxRows(b: BookingRecord): string {
 
 export function renderAdmin(b: BookingRecord): string {
   const o = b.offer;
+  const isShati = b.shatiOrderIds.length > 0;
   const paying = b.pax.adults + b.pax.children;
-  const infantNote = b.pax.infants
+  const infantNote = !isShati && b.pax.infants
     ? `<p style="background:#fff7ed;border:1px solid #fdba74;padding:8px 12px"><b>${b.pax.infants} infant(s)</b> travel on this booking. Infant fares are NOT included in the customer total: quote and collect them separately.</p>`
+    : '';
+  const shatiNote = isShati
+    ? `<p><b>Shati order ID(s):</b> ${esc(b.shatiOrderIds.join(', '))} · reserved online via the Shati API (poll Info until PNR/e-ticket is issued).</p>`
     : '';
   const walletNote = b.walletCharged > 0 ? `<p><b>Paid from agency wallet:</b> ${esc(usd(b.walletCharged, b.currency))} (already deducted).</p>` : '';
   return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#1f2a37;line-height:1.5">
-  <h2 style="margin:0 0 8px">New Rihla booking: manual ticketing required</h2>
+  <h2 style="margin:0 0 8px">${isShati ? 'New Rihla booking: reserved via Shati API' : 'New Rihla booking: manual ticketing required'}</h2>
   <p style="margin:0 0 4px;color:#6b7280">Reference <b>${esc(b.reference)}</b> · ${esc(b.createdAt)}</p>
   <p style="margin:0 0 12px;color:#6b7280">${b.pax.adults} adult · ${b.pax.children} child · ${b.pax.infants} infant · payment: ${esc(b.payment)}</p>
-  ${infantNote}${walletNote}
-  ${flightBlock(o, o.inbound ? 'Outbound flight' : 'Flight (book this on Fly4all)')}
+  ${infantNote}${shatiNote}${walletNote}
+  ${flightBlock(o, o.inbound ? 'Outbound flight' : isShati ? 'Flight' : 'Flight (book this on Fly4all)')}
   ${o.inbound ? flightBlock(o.inbound, 'Return flight') : ''}
   <h3 style="margin:18px 0 6px">Pricing</h3>
   <table cellpadding="4" cellspacing="0">
-    <tr><td><b>Fly4all fare (${paying} paying traveler${paying === 1 ? '' : 's'})</b></td><td>${esc(usd(b.basePrice, b.currency))}</td></tr>
+    <tr><td><b>${isShati ? 'Shati fare' : `Fly4all fare (${paying} paying traveler${paying === 1 ? '' : 's'})`}</b></td><td>${esc(usd(b.basePrice, b.currency))}</td></tr>
     <tr><td><b>Rihla markup</b></td><td>${esc(b.markupPercent)}%</td></tr>
     <tr><td><b>Public price</b></td><td>${esc(usd(b.publicPrice, b.currency))}</td></tr>
     <tr><td><b>Charged to customer</b></td><td><b>${esc(usd(b.finalPrice, b.currency))}</b></td></tr>
@@ -84,7 +88,7 @@ export function renderAdmin(b: BookingRecord): string {
   </table>
   <h3 style="margin:18px 0 6px">Contact</h3>
   <p>${esc(b.contact.name)}<br>${esc(b.contact.email)}<br>${esc(b.contact.phone)}</p>
-  <p style="margin-top:18px;color:#6b7280;font-size:12px">Book this itinerary on Fly4all with the details above (re-check the fare first), then mark the booking as ticketed in the Rihla admin.</p>
+  <p style="margin-top:18px;color:#6b7280;font-size:12px">${isShati ? 'Follow up in the Shati panel until the PNR and e-ticket are confirmed, then mark the booking as ticketed in the Rihla admin.' : 'Book this itinerary on Fly4all with the details above (re-check the fare first), then mark the booking as ticketed in the Rihla admin.'}</p>
 </body></html>`;
 }
 
@@ -103,17 +107,18 @@ export function renderCustomer(b: BookingRecord): string {
 </body></html>`;
 }
 
-const subjectAdmin = (b: BookingRecord) => `[Rihla] Manual booking required ${b.reference} ${b.offer.from}-${b.offer.to}`;
+const subjectAdmin = (b: BookingRecord) =>
+  `[Rihla] ${b.shatiOrderIds.length ? 'Shati booking created' : 'Manual booking required'} ${b.reference} ${b.offer.from}-${b.offer.to}`;
 const subjectCustomer = (b: BookingRecord) => `Rihla booking confirmed: ${b.reference}`;
 
 async function viaWebhook(b: BookingRecord): Promise<MailResult> {
   const url = process.env.N8N_BOOKING_WEBHOOK_URL!;
   const payload = {
-    type: 'fly4all.booking.created',
+    type: b.shatiOrderIds.length ? 'shati.booking.created' : 'fly4all.booking.created',
     reference: b.reference, status: b.status, createdAt: b.createdAt,
     offer: b.offer, passengers: b.passengers, contact: b.contact, passengerCounts: b.pax,
     pricing: { basePrice: b.basePrice, markupPercent: b.markupPercent, publicPrice: b.publicPrice, finalPrice: b.finalPrice, currency: b.currency },
-    payment: b.payment,
+    payment: b.payment, shatiOrderIds: b.shatiOrderIds,
     adminNotifyEmail: ADMIN_TO(), customerEmail: b.contact.email,
     subjectAdmin: subjectAdmin(b), subjectCustomer: subjectCustomer(b),
     htmlAdmin: renderAdmin(b), htmlCustomer: renderCustomer(b),

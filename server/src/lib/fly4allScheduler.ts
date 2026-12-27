@@ -1,8 +1,9 @@
 import cron from 'node-cron';
+import { config, databaseName } from '../config';
 import { airports } from '../data/airports';
 import { getEntry, isFresh, listWatchRoutes, pruneOld, seedWatchRoutes } from '../scrapers/fly4all/cache';
 import { refresh } from './fly4allSearch';
-import { retryUnsentEmails } from './fly4allBookingService';
+import { pollShatiOrders, retryUnsentEmails } from './fly4allBookingService';
 import type { SearchParams } from '../scrapers/fly4all/types';
 
 const ENABLED = process.env.FLY4ALL_SCHEDULE === 'true';
@@ -48,6 +49,13 @@ const timers: Array<ReturnType<typeof setInterval> | { stop: () => void }> = [];
 export async function startBackgroundJobs(): Promise<void> {
   // Booking emails: retry until the admin copy is delivered, whatever the fares scheduler is doing.
   timers.push(setInterval(() => { void retryUnsentEmails().catch((e) => console.error('[mail] retry failed:', e)); }, 60_000));
+
+  if (config.flightProvider === 'api') {
+    // Shati books are made online; poll orders until PNR/e-ticket are issued.
+    timers.push(setInterval(() => { void pollShatiOrders().catch((e) => console.error('[shati] poll failed:', e)); }, 10 * 60_000));
+    console.log(`[shati] API provider active on ${databaseName()}; scraper scheduler disabled`);
+    return;
+  }
 
   const seeded = await seedWatchRoutes(new Set(airports.map((a) => a.code))).catch((e) => { console.error('[fly4all] seeding failed:', e); return 0; });
   if (seeded) console.log(`[fly4all] seeded ${seeded} default watch routes`);

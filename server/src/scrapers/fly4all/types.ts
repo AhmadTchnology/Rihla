@@ -47,4 +47,6 @@ export interface ScrapeResult {
   complete: boolean;
   /** Number of flights the provider says exist (compare with offers.length to spot truncation). */
   totalFlights: number | null;
+  /** Optional booking-validity window in minutes (Shati offers expire 15 min after Search). */
+  maxAgeMinutes?: number;
 }

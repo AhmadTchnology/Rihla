@@ -44,6 +44,8 @@ export interface BookingRecord {
   emailAttempts: number;
   lastEmailError: string | null;
   adminNotes: string;
+  /** Shati API order UUID(s), one per leg (API provider only). Admin-visible. */
+  shatiOrderIds: string[];
   createdAt: string;
 }
 
@@ -56,7 +58,7 @@ interface Row {
   payment: string; agency_id: string | null; user_id: string | null;
   wallet_charged: string; wallet_refunded: boolean;
   admin_email_sent_at: Date | null; customer_email_sent_at: Date | null; email_attempts: number; last_email_error: string | null;
-  admin_notes: string; created_at: Date;
+  admin_notes: string; shati_order_ids?: string[] | null; created_at: Date;
 }
 
 const toRecord = (r: Row): BookingRecord => ({
@@ -71,6 +73,7 @@ const toRecord = (r: Row): BookingRecord => ({
   adminEmailSentAt: r.admin_email_sent_at?.toISOString() ?? null,
   customerEmailSentAt: r.customer_email_sent_at?.toISOString() ?? null,
   emailAttempts: r.email_attempts, lastEmailError: r.last_email_error, adminNotes: r.admin_notes,
+  shatiOrderIds: r.shati_order_ids ?? [],
   createdAt: r.created_at.toISOString(),
 });
 
@@ -81,6 +84,7 @@ export interface NewBooking {
   contact: BookingRecord['contact'];
   basePrice: number; markupPercent: number; publicPrice: number; finalPrice: number; currency: string;
   payment: string; agencyId: string | null; userId: string | null; walletCharged: number; idempotencyKey: string | null;
+  shatiOrderIds?: string[];
 }
 
 export const bookings = {
@@ -89,14 +93,24 @@ export const bookings = {
       `INSERT INTO fly4all_bookings
          (reference, offer_id, return_offer_id, offer_snapshot, passengers, pax_adults, pax_children, pax_infants,
           contact_name, contact_email, contact_phone, base_price, markup_percent, public_price, final_price, currency,
-          payment, agency_id, user_id, wallet_charged, idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+          payment, agency_id, user_id, wallet_charged, idempotency_key, shati_order_ids)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
       [b.reference, b.offerId, b.returnOfferId, JSON.stringify(b.snapshot), JSON.stringify(b.passengers),
         b.pax.adults, b.pax.children, b.pax.infants, b.contact.name, b.contact.email.toLowerCase(), b.contact.phone,
         b.basePrice, b.markupPercent, b.publicPrice, b.finalPrice, b.currency, b.payment, b.agencyId, b.userId,
-        b.walletCharged, b.idempotencyKey],
+        b.walletCharged, b.idempotencyKey, b.shatiOrderIds ?? []],
     );
     return toRecord(rows[0]);
+  },
+
+  /** Update status and optionally record provider confirmation details (admin). */
+  async setTicketed(id: string, notes?: string): Promise<void> {
+    await needPool().query(
+      `UPDATE fly4all_bookings SET status = 'ticketed', ticketed_at = now(),
+         admin_notes = CASE WHEN $2::text IS NULL OR $2::text = '' THEN admin_notes ELSE $2::text END
+       WHERE id = $1 AND status <> 'cancelled'`,
+      [id, notes ?? null],
+    );
   },
 
   async byRef(reference: string): Promise<BookingRecord | null> {

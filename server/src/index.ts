@@ -4,7 +4,7 @@ import cookieParser from 'cookie-parser';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { ZodError } from 'zod';
-import { assertProductionConfig, config } from './config';
+import { assertProductionConfig, config, databaseName } from './config';
 import { runMigrations } from './db/migrate';
 import { pool } from './db/users';
 import { HttpError, loadViewer } from './lib/auth';
@@ -51,7 +51,7 @@ export function createApp() {
   app.get('/api/health', async (_req, res) => {
     try {
       await Promise.race([pool!.query('SELECT 1'), new Promise((_, rej) => setTimeout(() => rej(new Error('db timeout')), 3000))]);
-      res.json({ ok: true, db: true, live: LIVE, email: emailChannel() });
+      res.json({ ok: true, db: true, provider: config.flightProvider, live: LIVE, email: emailChannel() });
     } catch {
       res.status(503).json({ ok: false, db: false });
     }
@@ -93,7 +93,7 @@ async function main() {
   const app = createApp();
 
   const server = app.listen(config.port, '0.0.0.0', () => {
-    console.log(`Rihla API listening on :${config.port} (live search ${LIVE ? 'on' : 'off'}, email via ${emailChannel()})`);
+    console.log(`Rihla API listening on :${config.port} (provider ${config.flightProvider}, database ${databaseName()}, live search ${LIVE ? 'on' : 'off'}, email via ${emailChannel()})`);
     if (config.isProd && emailChannel() === 'none') {
       console.error('[mail] WARNING: no email channel configured. Bookings will be saved but you will NOT be notified. Set SMTP_* or N8N_BOOKING_WEBHOOK_URL, and ADMIN_NOTIFY_EMAIL.');
     }

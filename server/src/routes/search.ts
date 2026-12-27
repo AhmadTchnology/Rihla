@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { config } from '../config';
 import { airports } from '../data/airports';
 import { requests } from '../db/requests';
 import { getPricingSettings } from '../db/settings';
@@ -28,7 +29,9 @@ search.get('/meta/settings', async (_req, res) => {
  * Hotels have no data source yet, so the client shows a coming-soon state.
  */
 search.get('/content/home', async (_req, res) => {
-  const [raw, settings] = await Promise.all([cheapestByDestination('BGW').catch(() => []), getPricingSettings()]);
+  // Shati Search offers are valid for 15 minutes, so only very recent fares are shown on the home page.
+  const freshMinutes = config.flightProvider === 'api' ? 15 : 24 * 60;
+  const [raw, settings] = await Promise.all([cheapestByDestination('BGW', freshMinutes).catch(() => []), getPricingSettings()]);
   const destinations = raw.map((r) => {
     const a = airports.find((x) => x.code === r.code);
     return {

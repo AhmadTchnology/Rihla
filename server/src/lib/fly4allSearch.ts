@@ -1,22 +1,26 @@
+import { config } from '../config';
 import { needPool } from '../db/users';
 import { getEntry, getOfferById, isFresh, markNoFlights, recordSearchRun, saveEntry, type StoredOffer } from '../scrapers/fly4all/cache';
 import { scrapeFlights } from '../scrapers/fly4all/scraper';
-import type { CacheEntry, SearchParams } from '../scrapers/fly4all/types';
+import type { CacheEntry, ScrapeResult, SearchParams } from '../scrapers/fly4all/types';
 import { HttpError } from './errors';
+import { searchShatiFlights } from './shatiApi';
 
 /**
- * Orchestrates searches against Fly4all: serves the Postgres cache, refreshes it in the background,
+ * Orchestrates the selected flight provider: serves the Postgres cache, refreshes it in the background,
  * de-duplicates identical searches, limits concurrency and queue length, and remembers recent failures
  * so a broken provider is not hammered. Used by the API routes, the scheduler and booking re-validation.
+ * Scraper mode calls scrapeFlights (Fly4all); API mode calls searchShatiFlights (Shati).
  */
 
-export const LIVE = process.env.FLY4ALL_LIVE === 'true';
-export const TTL_MS = Number(process.env.FLY4ALL_TTL_MINUTES ?? 60) * 60_000;
+export const LIVE = config.flightProvider === 'api' || process.env.FLY4ALL_LIVE === 'true';
+/** Shati Search offers are valid for 15 minutes; keep the cache shorter than that. */
+export const TTL_MS = config.flightProvider === 'api' ? 8 * 60_000 : Number(process.env.FLY4ALL_TTL_MINUTES ?? 60) * 60_000;
 /** Stale fares may be shown (with a banner) for this long when a refresh is not possible. */
-export const STALE_SERVE_MS = Number(process.env.FLY4ALL_STALE_SERVE_HOURS ?? 24) * 3_600_000;
-/** Before booking, an offer older than this is re-checked against Fly4all. */
+export const STALE_SERVE_MS = config.flightProvider === 'api' ? 0 : Number(process.env.FLY4ALL_STALE_SERVE_HOURS ?? 24) * 3_600_000;
+/** Before booking, an offer older than this is re-checked against Fly4all (scraper mode only). */
 export const REVALIDATE_AFTER_MS = Number(process.env.FLY4ALL_REVALIDATE_MINUTES ?? 15) * 60_000;
-const WAIT_MS = Number(process.env.FLY4ALL_SEARCH_WAIT_MS ?? 20_000);
+const WAIT_MS = config.flightProvider === 'api' ? 45_000 : Number(process.env.FLY4ALL_SEARCH_WAIT_MS ?? 20_000);
 const CONCURRENCY = Math.max(1, Number(process.env.FLY4ALL_CONCURRENCY ?? 2));
 const MAX_QUEUE = Math.max(1, Number(process.env.FLY4ALL_MAX_QUEUE ?? 8));
 const FAILURE_BACKOFF_MS = 3 * 60_000;
@@ -38,14 +42,22 @@ function release(): void {
   if (next) next(); else active--;
 }
 
+async function fetchFromProvider(p: SearchParams): Promise<ScrapeResult> {
+  if (config.flightProvider === 'api') {
+    const offers = await searchShatiFlights(p);
+    return { offers, complete: true, totalFlights: offers.length, maxAgeMinutes: 12 };
+  }
+  return scrapeFlights(p);
+}
+
 async function runScrape(p: SearchParams): Promise<void> {
   const startedAt = new Date();
   await acquire();
   try {
-    const result = await scrapeFlights(p);
+    const result = await fetchFromProvider(p);
     if (result.offers.length) {
       const { saved, removed } = await saveEntry(p, result);
-      console.log(`[fly4all] ${keyOf(p)}: ${saved} offers saved, ${removed} removed${result.complete ? '' : ' (partial result)'}`);
+      console.log(`[${config.flightProvider}] ${keyOf(p)}: ${saved} offers saved, ${removed} removed${result.complete ? '' : ' (partial result)'}`);
     } else if (result.complete) {
       await markNoFlights(p);
     }
@@ -143,7 +155,8 @@ export async function currentOffer(id: string): Promise<StoredOffer | null> {
   const stored = await getOfferById(id);
   if (!stored) return null;
   const age = Date.now() - new Date(stored.fetchedAt).getTime();
-  if (age < REVALIDATE_AFTER_MS) return stored;
+  // API mode re-checks prices with the passenger mix via shatiLegPrice() in resolveTrip().
+  if (config.flightProvider === 'api' || age < REVALIDATE_AFTER_MS) return stored;
 
   const p = { from: stored.from, to: stored.to, date: stored.departDate };
   if (!LIVE) {

@@ -1,14 +1,18 @@
 import { randomInt } from 'crypto';
 import { z } from 'zod';
+import { config } from '../config';
 import { agencies } from '../db/agencies';
 import { bookings, type BookingPassenger, type BookingRecord, type OfferSnapshot } from '../db/fly4allBookings';
 import { getPricingSettings } from '../db/settings';
 import { needPool } from '../db/users';
 import { currentOffer } from './fly4allSearch';
-import { agencyDiscountFor, payingPax, quote, type PaxCounts } from './fly4allPricing';
+import { agencyDiscountFor, payingPax, quote, quoteShatiBase, round2, type PaxCounts, type PriceQuote } from './fly4allPricing';
 import { HttpError } from './errors';
 import { sendAdminNotice, sendBookingEmails } from './mailer';
-import type { StoredOffer } from '../scrapers/fly4all/cache';
+import {
+  shatiExpireOrder, shatiLegPrice, shatiOrderInfo, shatiPreReserve, shatiRememberPrice, shatiReserve, type ShatiOrder,
+} from './shatiApi';
+import { getOfferById, type StoredOffer } from '../scrapers/fly4all/cache';
 import type { Viewer } from '../types';
 
 const REF_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O/1/I/L
@@ -84,8 +88,16 @@ const snapshotOf = (o: StoredOffer) => {
   return rest;
 };
 
-/** Resolve the offers of a trip, re-checking stale fares against Fly4all. */
-export async function resolveTrip(offerId: string, returnOfferId?: string) {
+export interface ShatiLegQuote { offerId: string; base: number; currency: string }
+export interface ResolvedTrip {
+  outbound: StoredOffer;
+  inbound: StoredOffer | null;
+  /** API provider only: live offer_id and exact wholesale total for each leg and passenger mix. */
+  shati?: { outbound: ShatiLegQuote; inbound: ShatiLegQuote | null };
+}
+
+/** Resolve the offers of a trip, re-checking stale fares against the selected provider. */
+export async function resolveTrip(offerId: string, returnOfferId?: string, pax?: PaxCounts): Promise<ResolvedTrip> {
   const outbound = await currentOffer(offerId);
   if (!outbound) throw new HttpError(409, 'This flight is no longer available. Search again to see current fares.', 'OFFER_GONE');
   let inbound: StoredOffer | null = null;
@@ -98,13 +110,93 @@ export async function resolveTrip(offerId: string, returnOfferId?: string) {
   if (outbound.currency !== 'USD' || (inbound && inbound.currency !== 'USD')) {
     throw new HttpError(409, 'This fare cannot be booked online', 'OFFER_EXPIRED');
   }
+  if (config.flightProvider === 'api') {
+    const counts = pax ?? { adults: 1, children: 0, infants: 0 };
+    const shatiOut = await shatiLegPrice({ from: outbound.from, to: outbound.to, date: outbound.departDate }, counts, outbound)
+      .catch((e) => { throw new HttpError(502, 'Could not verify the current fare with the flight provider. Please try again.', 'PRICE_CHECK_FAILED', { reason: e instanceof Error ? e.message : undefined }); });
+    if (!shatiOut) throw new HttpError(409, 'This flight is no longer available. Search again to see current fares.', 'OFFER_GONE');
+    let shatiIn: ShatiLegQuote | null = null;
+    if (inbound) {
+      shatiIn = await shatiLegPrice({ from: inbound.from, to: inbound.to, date: inbound.departDate }, counts, inbound)
+        .catch((e) => { throw new HttpError(502, 'Could not verify the current return fare with the flight provider. Please try again.', 'PRICE_CHECK_FAILED', { reason: e instanceof Error ? e.message : undefined }); });
+      if (!shatiIn) throw new HttpError(409, 'The return flight is no longer available. Search again to see current fares.', 'OFFER_GONE');
+    }
+    return { outbound, inbound, shati: { outbound: shatiOut, inbound: shatiIn } };
+  }
   return { outbound, inbound };
 }
 
 /** Price a resolved trip for a viewer (admin raise, then the agency discount if the viewer is an active agency). */
-export async function quoteTrip(trip: { outbound: StoredOffer; inbound: StoredOffer | null }, pax: PaxCounts, viewer?: Viewer) {
+export async function quoteTrip(trip: ResolvedTrip, pax: PaxCounts, viewer?: Viewer): Promise<PriceQuote> {
   const settings = await getPricingSettings();
+  if (config.flightProvider === 'api' && trip.shati) {
+    const base = trip.shati.outbound.base + (trip.shati.inbound?.base ?? 0);
+    return quoteShatiBase(base, settings.flightsAdjustPct, agencyDiscountFor(viewer), pax);
+  }
   return quote([trip.outbound.price, ...(trip.inbound ? [trip.inbound.price] : [])], settings.flightsAdjustPct, agencyDiscountFor(viewer), pax);
+}
+
+/** Translate Shati business errors into the same customer-facing codes the checkout already handles. */
+function shatiError(e: unknown, offerId: string, otherBase: number, pax: PaxCounts, q: PriceQuote, expectedTotal: number): never {
+  if (e instanceof HttpError) {
+    // HttpError.extra carries Shati's `meta` breakdown directly (1020010).
+    const meta = e.extra as ({ total?: string; meta?: { total?: string } } | undefined);
+    const newTotal = Number(meta?.total ?? meta?.meta?.total);
+    if (e.code === '1020010' && Number.isFinite(newTotal) && newTotal > 0) {
+      // Shati's breakdown is the exact wholesale price for this leg + passenger mix; remember it
+      // so the customer's confirmation retry passes Pre-Reserve and Reserve without another change.
+      shatiRememberPrice(offerId, pax, round2(newTotal));
+      const newQ = quoteShatiBase(otherBase + newTotal, q.markupPercent, q.discountPercent, pax);
+      throw new HttpError(409, 'The price changed since you searched', 'PRICE_CHANGED', { newTotal: newQ.total, previousTotal: expectedTotal });
+    }
+    if (e.code === '1110001' || e.code === '1110005' || e.code === '1020009') {
+      throw new HttpError(409, 'This flight is no longer available. Search again to see current fares.', 'OFFER_GONE');
+    }
+    throw new HttpError(502, `Flight provider could not complete the booking: ${e.message}`, e.code ?? 'PROVIDER_ERROR');
+  }
+  throw e;
+}
+
+/** Create one Shati order per leg (Pre-Reserve + Reserve) and return the order IDs. */
+async function shatiBookLegs(trip: ResolvedTrip, input: CreateBookingInput, q: PriceQuote, pax: PaxCounts): Promise<string[]> {
+  const legs = [trip.shati!.outbound, ...(trip.shati!.inbound ? [trip.shati!.inbound] : [])];
+  const orderIds: string[] = [];
+  try {
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i];
+      let pre: ShatiOrder;
+      try {
+        pre = await shatiPreReserve(leg.offerId, leg.base, leg.currency);
+      } catch (e) { shatiError(e, leg.offerId, legs.reduce((s, l, n) => s + (n === i ? 0 : l.base), 0), pax, q, input.expectedTotal); }
+      if (!pre?.id) throw new HttpError(502, 'Flight provider did not create an order', 'PROVIDER_ERROR');
+      orderIds.push(pre.id);
+      if (Number(pre.total_price) > 0) shatiRememberPrice(leg.offerId, pax, round2(Number(pre.total_price)));
+
+      let reserved: ShatiOrder;
+      try {
+        reserved = await shatiReserve({
+          orderId: pre.id, totalPrice: Number(pre.total_price) || leg.base, currencyCode: leg.currency,
+          contact: input.contact, passengers: input.passengers,
+        });
+      } catch (e) { shatiError(e, leg.offerId, legs.reduce((s, l, n) => s + (n === i ? 0 : l.base), 0), pax, q, input.expectedTotal); }
+
+      if (reserved.status === 'price_changed') {
+        const newLegBase = Number(reserved.total_price) || leg.base;
+        const newBase = legs.reduce((s, l, n) => s + (n === i ? newLegBase : l.base), 0);
+        shatiRememberPrice(leg.offerId, pax, round2(newLegBase));
+        const newQ = quoteShatiBase(newBase, q.markupPercent, q.discountPercent, pax);
+        throw new HttpError(409, 'The price changed since you searched', 'PRICE_CHANGED', { newTotal: newQ.total, previousTotal: input.expectedTotal });
+      }
+      if (['failed_provider', 'expired', 'cancelled', 'failed_system', 'failed_price_change', 'failed_seat_limit'].includes(reserved.status)) {
+        throw new HttpError(502, 'The flight provider could not confirm this fare. Please search again.', 'PROVIDER_DECLINED');
+      }
+    }
+    return orderIds;
+  } catch (e) {
+    // Pending orders hold no seats but auto-expire in 20 minutes; release them now.
+    for (const id of orderIds) await shatiExpireOrder(id).catch(() => undefined);
+    throw e;
+  }
 }
 
 function isUniqueViolation(e: unknown, constraintHint: string): boolean {
@@ -122,13 +214,30 @@ export async function createBooking(input: CreateBookingInput, viewer?: Viewer):
     throw new HttpError(403, 'Wallet payment is available to active agency accounts only', 'AGENCY_NOT_ACTIVE');
   }
 
-  const { outbound, inbound } = await resolveTrip(input.offerId, input.returnOfferId);
-  const pax = validatePassengers(input.passengers, outbound.departDate, inbound?.departDate ?? outbound.departDate, !!isAgency);
-  const q = await quoteTrip({ outbound, inbound }, pax, viewer);
+  // API mode needs the passenger mix before querying Shati, so validate against the cached dates first.
+  const cachedOut = config.flightProvider === 'api' ? await getOfferById(input.offerId) : null;
+  const cachedIn = config.flightProvider === 'api' && input.returnOfferId ? await getOfferById(input.returnOfferId) : null;
+  const firstDate = cachedOut?.departDate;
+  const lastDate = cachedIn?.departDate ?? cachedOut?.departDate;
+  if (config.flightProvider === 'api' && (!firstDate || !lastDate)) {
+    throw new HttpError(409, 'This flight is no longer available. Search again to see current fares.', 'OFFER_GONE');
+  }
+  const pax = validatePassengers(
+    input.passengers,
+    firstDate ?? new Date().toISOString().slice(0, 10),
+    lastDate ?? new Date().toISOString().slice(0, 10),
+    !!isAgency,
+  );
+  const trip = await resolveTrip(input.offerId, input.returnOfferId, config.flightProvider === 'api' ? pax : undefined);
+  const { outbound, inbound } = trip;
+  const q = await quoteTrip(trip, pax, viewer);
   if (Math.abs(q.total - input.expectedTotal) > 0.01) {
     throw new HttpError(409, 'The price changed since you searched', 'PRICE_CHANGED', { newTotal: q.total, previousTotal: input.expectedTotal });
   }
 
+  const shatiOrderIds = config.flightProvider === 'api'
+    ? await shatiBookLegs(trip, input, q, pax)
+    : [];
   const snapshot: OfferSnapshot = { ...snapshotOf(outbound), ...(inbound ? { inbound: snapshotOf(inbound) } : {}) };
   const passengers: BookingPassenger[] = input.passengers.map((p) => ({ ...p }));
   const by = viewer?.user.name ?? 'guest';
@@ -147,7 +256,7 @@ export async function createBooking(input: CreateBookingInput, viewer?: Viewer):
         reference, offerId: outbound.id, returnOfferId: inbound?.id ?? null, snapshot, passengers, pax,
         contact: input.contact, basePrice: q.base, markupPercent: q.markupPercent, publicPrice: q.publicTotal, finalPrice: q.total,
         currency: 'USD', payment: input.payment, agencyId: viewer?.agency?.id ?? null, userId: viewer?.user.id ?? null,
-        walletCharged, idempotencyKey: input.idempotencyKey ?? null,
+        walletCharged, idempotencyKey: input.idempotencyKey ?? null, shatiOrderIds,
       });
       await client.query('COMMIT');
       void notifyBooking(booking);
@@ -222,13 +331,46 @@ export async function changeStatus(reference: string, status: 'confirmed' | 'tic
     client.release();
   }
   const after = (await bookings.byRef(reference))!;
+  if (status === 'cancelled') {
+    if (config.flightProvider === 'api' && after.shatiOrderIds.length) {
+      for (const id of after.shatiOrderIds) await shatiExpireOrder(id).catch(() => undefined);
+    }
+  }
   if (status === 'cancelled' && !actor.admin) {
+    const providerNote = config.flightProvider === 'api' && after.shatiOrderIds.length
+      ? 'If it was already reserved on Shati, cancel it in the Shati panel too.'
+      : 'If it was already booked on Fly4all, cancel it there too.';
     void sendAdminNotice(
       `[Rihla] Booking cancelled by customer ${after.reference}`,
-      `<p>Booking <b>${after.reference}</b> (${after.offer.from} → ${after.offer.to}, ${after.offer.departDate}) was cancelled by ${actor.name}.${after.walletCharged > 0 ? ' The agency wallet was refunded.' : ''}</p><p>If it was already booked on Fly4all, cancel it there too.</p>`,
+      `<p>Booking <b>${after.reference}</b> (${after.offer.from} → ${after.offer.to}, ${after.offer.departDate}) was cancelled by ${actor.name}.${after.walletCharged > 0 ? ' The agency wallet was refunded.' : ''}</p><p>${providerNote}</p>`,
     );
   }
   return after;
+}
+
+/** Poll Shati orders for confirmed PNR/e-ticket and upgrade bookings to "ticketed". */
+export async function pollShatiOrders(): Promise<number> {
+  if (config.flightProvider !== 'api') return 0;
+  const rows = await bookings.list({ limit: 100 });
+  let upgraded = 0;
+  for (const b of rows) {
+    if (b.status !== 'confirmed' || !b.shatiOrderIds.length) continue;
+    const age = Date.now() - new Date(b.createdAt).getTime();
+    if (age > 7 * 86_400_000) continue;
+    try {
+      const infos = await Promise.all(b.shatiOrderIds.map((id) => shatiOrderInfo(id)));
+      if (infos.every((o) => o.status === 'confirmed')) {
+        const pnrs = infos.map((o) => o.directions?.map((d) => d.pnr).filter(Boolean).join(',')).filter(Boolean).join('; ');
+        const etickets = infos.map((o) => o.directions?.flatMap((d) => d.tickets ?? []).map((t) => t.e_ticket_number).filter(Boolean).join(',')).filter(Boolean).join('; ');
+        const note = ['Shati confirmed', pnrs ? `PNR ${pnrs}` : '', etickets ? `E-ticket ${etickets}` : ''].filter(Boolean).join(' · ');
+        await bookings.setTicketed(b.id, note);
+        upgraded++;
+      }
+    } catch (e) {
+      console.error(`[shati] order poll failed for ${b.reference}:`, e instanceof Error ? e.message : e);
+    }
+  }
+  return upgraded;
 }
 
 export { payingPax };
