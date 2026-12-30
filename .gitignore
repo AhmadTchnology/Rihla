@@ -39,6 +39,3 @@ coverage/
 *.tgz
 .cache/
 
-# Scraper debug artifacts
-server/debug/
-server/data/

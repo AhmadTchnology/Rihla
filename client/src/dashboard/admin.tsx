@@ -66,7 +66,7 @@ export function AdminOverview() {
 export function AdminPricing() {
   const { tr, money, err } = useI18n();
   const { toast } = useToast();
-  const [s, setS] = useState({ flightsAdjustPct: 0, hotelsAdjustPct: 0, usdToIqd: 1310 });
+  const [s, setS] = useState({ flightsAdjustPct: 0, hotelsAdjustPct: 0, usdToIqd: 1310, fxRates: {} as Record<string, number> });
   const [busy, setBusy] = useState(false);
   const { data: agencies } = useAsync(() => api.get<Agency[]>('/admin/agencies'), []);
   useEffect(() => { void api.get<typeof s>('/admin/pricing').then(setS); }, []);
@@ -95,6 +95,17 @@ export function AdminPricing() {
       <section className="panel panel-pad stack" style={{ marginTop: '1rem' }}>
         <h3>{tr('سعر الدولار بالدينار العراقي', 'USD to IQD rate')}</h3>
         <div className="field" style={{ maxWidth: 220 }}><label htmlFor="iqd">{tr('1 دولار =', '1 USD =')}</label><input id="iqd" type="number" min={500} max={5000} step={5} value={s.usdToIqd} onChange={(e) => setS({ ...s, usdToIqd: Number(e.target.value) })} /></div>
+        <p className="muted small">{tr('أسعار صرف المزوّدين: كم وحدة من العملة تساوي 1 دولار. بدون سعر الصرف لا تظهر رحلات تلك العملة.', 'Supplier exchange rates: how many units of the currency equal 1 USD. Flights priced in a currency without a rate are hidden.')}</p>
+        <div className="row wrap" style={{ gap: '.75rem' }}>
+          {['OMR', 'IRR'].map((c) => (
+            <div className="field" style={{ maxWidth: 220 }} key={c}><label htmlFor={`fx-${c}`}>1 USD = … {c}</label>
+              <input id={`fx-${c}`} type="number" min={0} step="any" value={s.fxRates?.[c] ?? ''} onChange={(e) => {
+                const fxRates = { ...s.fxRates };
+                if (Number(e.target.value) > 0) fxRates[c] = Number(e.target.value); else delete fxRates[c];
+                setS({ ...s, fxRates });
+              }} /></div>
+          ))}
+        </div>
         <p className="muted small">{tr('يُستخدم لعرض الأسعار بالدينار فقط. المبلغ المحاسَب عليه بالدولار.', 'Used only to display prices in dinars. The amount charged is in USD.')}</p>
       </section>
       <section className="panel" style={{ marginTop: '1rem' }}>
@@ -115,52 +126,39 @@ export function AdminPricing() {
 }
 
 interface FareStatus {
-  live: boolean; schedule: boolean; emailChannel: 'smtp' | 'n8n' | 'none'; adminNotifyEmail: boolean; unsentBookingEmails: number;
-  recentRuns: Array<{ route: string; depart_date: string | null; status: string; offers_count: number; total_flights: number | null; complete: boolean | null; error: string | null; started_at: string }>;
+  providers: string[]; shatiSandbox: boolean; unpaidBooking: boolean; emailChannel: 'smtp' | 'n8n' | 'none'; adminNotifyEmail: boolean; unsentBookingEmails: number;
+  recentRuns: Array<{ route: string; depart_date: string | null; pax: string; status: string; offers_count: number; error: string | null }>;
 }
-interface WatchRoute { from: string; to: string; daysAhead: number[]; active: boolean }
 
 function FareData() {
   const { tr, err } = useI18n();
-  const { toast } = useToast();
-  const { data: st } = useAsync(() => api.get<FareStatus>('/fly4all/status'), []);
-  const { data: routes, reload } = useAsync(() => api.get<{ routes: WatchRoute[] }>('/fly4all/watch-routes'), []);
-  const [f, setF] = useState({ from: 'BGW', to: 'IST', days: '14,30,60' });
-  const act = async (fn: () => Promise<unknown>) => { try { await fn(); reload(); } catch (x) { toast(err(x), true); } };
+  const { data: st } = useAsync(() => api.get<FareStatus>('/flights/status'), []);
+  const wallets = useAsync(() => api.get<{ wallets: Array<{ provider: string; balance?: string; currency?: string; error?: string }> }>('/flights/wallets'), []);
   const ok = (b: boolean, good: string, bad: string) => <span className={`badge ${b ? 'badge-ok' : 'badge-danger'}`}>{b ? good : bad}</span>;
   return (
     <section className="panel panel-pad stack" style={{ marginTop: '1rem' }}>
-      <h3>{tr('بيانات الأسعار والإشعارات', 'Fare data and notifications')}</h3>
+      <h3>{tr('مزوّدو الرحلات والإشعارات', 'Flight providers and notifications')}</h3>
       {st && (
         <div className="row wrap" style={{ gap: '.5rem' }}>
-          {ok(st.live, tr('بحث مباشر: يعمل', 'Live search: on'), tr('بحث مباشر: متوقف', 'Live search: off'))}
-          {ok(st.schedule, tr('تحديث مجدول: يعمل', 'Scheduled refresh: on'), tr('تحديث مجدول: متوقف', 'Scheduled refresh: off'))}
+          {ok(st.providers.includes('shati'), tr('Shati: مضبوط', 'Shati: set'), tr('Shati: غير مضبوط', 'Shati: missing'))}
+          {ok(st.providers.includes('safarara'), tr('SafarAra: مضبوط', 'SafarAra: set'), tr('SafarAra: غير مضبوط', 'SafarAra: missing'))}
+          {st.providers.includes('shati') && ok(!st.shatiSandbox, tr('Shati حقيقي', 'Shati live'), tr('Shati تجريبي (رحلات وهمية)', 'Shati sandbox (test flights)'))}
           {ok(st.emailChannel !== 'none' && st.adminNotifyEmail, tr('إشعارات البريد: جاهزة', 'Email alerts: ready'), tr('إشعارات البريد: غير مضبوطة', 'Email alerts: not configured'))}
+          <span className="badge badge-warn">{st.unpaidBooking ? tr('الحجز دون دفع مسبق: مفعّل', 'Booking without payment: ON') : tr('الحجز دون دفع مسبق: متوقف', 'Booking without payment: OFF')}</span>
         </div>
       )}
       {st && st.emailChannel === 'none' && <div className="alert alert-err">{tr('لن تصلك إيميلات الحجوزات. اضبط SMTP_HOST أو N8N_BOOKING_WEBHOOK_URL مع ADMIN_NOTIFY_EMAIL على الخادم.', 'You will NOT receive booking emails. Set SMTP_HOST or N8N_BOOKING_WEBHOOK_URL together with ADMIN_NOTIFY_EMAIL on the server.')}</div>}
-      <h4>{tr('المسارات التي تُحدَّث تلقائياً', 'Routes refreshed automatically')}</h4>
-      <div className="tbl-wrap"><table className="tbl"><tbody>
-        {(routes?.routes ?? []).map((r) => (
-          <tr key={`${r.from}${r.to}`}><td><b className="ltr">{r.from} → {r.to}</b></td><td className="small">{tr('بعد', 'in')} {r.daysAhead.join(', ')} {tr('يوم', 'days')}</td>
-            <td><button className="btn btn-outline btn-sm" onClick={() => act(() => api.patch(`/fly4all/watch-routes/${r.from}/${r.to}`, { active: !r.active }))}>{r.active ? tr('إيقاف', 'Pause') : tr('تشغيل', 'Resume')}</button>{' '}
-              <button className="btn btn-ghost btn-sm" onClick={() => act(() => api.del(`/fly4all/watch-routes/${r.from}/${r.to}`))}>{tr('حذف', 'Remove')}</button></td></tr>
-        ))}
-        {!routes?.routes.length && <tr><td className="muted">{tr('لا توجد مسارات.', 'No routes yet.')}</td></tr>}
-      </tbody></table></div>
-      <form className="row wrap" style={{ alignItems: 'flex-end' }} onSubmit={(e: FormEvent) => { e.preventDefault(); void act(() => api.post('/fly4all/watch-routes', { from: f.from.toUpperCase(), to: f.to.toUpperCase(), daysAhead: f.days.split(',').map((x) => Number(x.trim())).filter(Boolean) })); }}>
-        <div className="field" style={{ width: 90 }}><label htmlFor="wf">{tr('من', 'From')}</label><input id="wf" dir="ltr" maxLength={3} value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></div>
-        <div className="field" style={{ width: 90 }}><label htmlFor="wt">{tr('إلى', 'To')}</label><input id="wt" dir="ltr" maxLength={3} value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></div>
-        <div className="field grow"><label htmlFor="wd">{tr('بعد كم يوم', 'Days ahead')}</label><input id="wd" dir="ltr" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></div>
-        <button className="btn btn-outline">{tr('إضافة مسار', 'Add route')}</button>
-      </form>
+      {wallets.data?.wallets.map((w) => (
+        <div key={w.provider}>{tr('رصيد المحفظة', 'Wallet balance')} ({w.provider}): {w.error ? <span className="badge badge-danger">{w.error}</span> : <b className="num ltr">{w.balance} {w.currency}</b>}</div>
+      ))}
+      {wallets.error && <div className="alert alert-err">{err(wallets.error)}</div>}
       {!!st?.recentRuns.length && (
         <>
-          <h4>{tr('آخر عمليات الجلب', 'Latest fare fetches')}</h4>
+          <h4>{tr('آخر عمليات البحث', 'Latest searches')}</h4>
           <div className="tbl-wrap"><table className="tbl"><tbody>
             {st.recentRuns.slice(0, 10).map((r, i) => (
-              <tr key={i}><td className="ltr small">{r.route} · {r.depart_date}</td><td><span className={`badge ${r.status === 'ok' ? 'badge-ok' : 'badge-danger'}`}>{r.status}</span></td>
-                <td className="small">{r.offers_count}{r.total_flights != null && r.total_flights !== r.offers_count ? ` / ${r.total_flights}` : ''} {tr('رحلة', 'flights')}{r.complete === false ? ` · ${tr('جزئي', 'partial')}` : ''}</td><td className="small muted">{r.error ?? ''}</td></tr>
+              <tr key={i}><td className="ltr small">{r.route} · {r.depart_date} · {r.pax}</td><td><span className={`badge ${r.status === 'ok' ? 'badge-ok' : 'badge-danger'}`}>{r.status}</span></td>
+                <td className="small">{r.offers_count} {tr('رحلة', 'flights')}</td><td className="small muted">{r.error ?? ''}</td></tr>
             ))}
           </tbody></table></div>
         </>
@@ -297,20 +295,20 @@ interface AdminBookingRow {
   contact: { name: string; email: string; phone: string };
   basePrice: number; markupPercent: number; finalPrice: number; payment: string; walletCharged: number;
   adminEmailSentAt: string | null; lastEmailError: string | null; adminNotes: string;
-  offer: { deepLink?: string };
+  orderIds: string[]; providers: string[]; providerStatuses: string[]; pnrs: string[]; etickets: string[]; pdfUrls: string[];
 }
 
 export function AdminBookings() {
   const { tr, money, date, err } = useI18n();
   const { toast } = useToast();
-  const { data, reload } = useAsync(() => api.get<{ bookings: AdminBookingRow[] }>('/fly4all/bookings'), []);
+  const { data, reload } = useAsync(() => api.get<{ bookings: AdminBookingRow[] }>('/flights/bookings'), []);
   const rows = data?.bookings ?? [];
   const [open, setOpen] = useState<AdminBookingRow | null>(null);
   const [notes, setNotes] = useState('');
   const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast(ok); reload(); } catch (e) { toast(err(e), true); } };
   const setStatus = (ref: string, status: AdminBookingRow['status']) => {
     if (status === 'cancelled' && !window.confirm(tr('إلغاء هذا الحجز؟ إذا دُفع من محفظة وكالة فسيُرد المبلغ.', 'Cancel this booking? A wallet payment will be refunded.'))) return;
-    return run(() => api.patch(`/fly4all/bookings/${encodeURIComponent(ref)}/status`, { status }), tr('تم تحديث الحالة', 'Status updated'));
+    return run(() => api.patch(`/flights/bookings/${encodeURIComponent(ref)}/status`, { status }), tr('تم تحديث الحالة', 'Status updated'));
   };
   const badge = (s: string) => s === 'ticketed' ? 'badge-ok' : s === 'cancelled' ? 'badge-danger' : 'badge-warn';
   const label = (s: string) => s === 'ticketed' ? tr('صدرت التذكرة', 'Ticketed') : s === 'cancelled' ? tr('ملغى', 'Cancelled') : tr('بانتظار الإصدار', 'To ticket');
@@ -322,7 +320,7 @@ export function AdminBookings() {
           <div className="tbl-wrap"><table className="tbl">
             <thead><tr>
               <th>{tr('المرجع', 'Reference')}</th><th>{tr('الرحلة', 'Flight')}</th><th>{tr('العميل', 'Customer')}</th>
-              <th>{tr('سعر Fly4all', 'Fly4all fare')}</th><th>{tr('الزيادة', 'Raise')}</th><th>{tr('المحصَّل', 'Charged')}</th>
+              <th>{tr('سعر المزوّد', 'Supplier fare')}</th><th>{tr('الزيادة', 'Raise')}</th><th>{tr('المحصَّل', 'Charged')}</th>
               <th>{tr('إشعار البريد', 'Email')}</th><th>{tr('الحالة', 'Status')}</th><th>{tr('إجراء', 'Action')}</th>
             </tr></thead>
             <tbody>{rows.map((b) => (
@@ -332,7 +330,7 @@ export function AdminBookings() {
                 <td><div>{b.contact.name}</div><div className="muted small ltr">{b.contact.phone}</div><div className="muted small">{b.pax.adults}+{b.pax.children}+{b.pax.infants}</div></td>
                 <td className="num">{money(b.basePrice)}</td><td className="num">{b.markupPercent}%</td>
                 <td className="num"><b>{money(b.finalPrice)}</b><div className="muted small">{b.walletCharged > 0 ? tr('من المحفظة', 'wallet') : b.payment}</div></td>
-                <td className="small">{b.adminEmailSentAt ? tr('أُرسل', 'Sent') : <button className="btn btn-outline btn-sm" onClick={() => run(() => api.post(`/fly4all/bookings/${b.ref}/resend-email`), tr('تمت المحاولة', 'Resend attempted'))}>{tr('إعادة إرسال', 'Resend')}</button>}{b.lastEmailError && !b.adminEmailSentAt && <div className="small muted">{b.lastEmailError.slice(0, 60)}</div>}</td>
+                <td className="small">{b.adminEmailSentAt ? tr('أُرسل', 'Sent') : <button className="btn btn-outline btn-sm" onClick={() => run(() => api.post(`/flights/bookings/${b.ref}/resend-email`), tr('تمت المحاولة', 'Resend attempted'))}>{tr('إعادة إرسال', 'Resend')}</button>}{b.lastEmailError && !b.adminEmailSentAt && <div className="small muted">{b.lastEmailError.slice(0, 60)}</div>}</td>
                 <td><span className={`badge ${badge(b.status)}`}>{label(b.status)}</span></td>
                 <td><div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
                   {b.status === 'confirmed' && <button className="btn btn-primary btn-sm" onClick={() => setStatus(b.ref, 'ticketed')}>{tr('تم الإصدار', 'Mark ticketed')}</button>}
@@ -343,17 +341,19 @@ export function AdminBookings() {
           </table></div>
         )}
       </section>
-      <p className="muted small" style={{ marginTop: '.75rem' }}>{tr('احجز كل رحلة يدوياً على Fly4all بنفس الأسماء، ثم اضغط «تم الإصدار». السعر الأساسي ونسبة الزيادة لا تظهر للعملاء.', 'Book each itinerary manually on Fly4all with the same names, then press “Mark ticketed”. The fare and raise are never shown to customers.')}</p>
+      <p className="muted small" style={{ marginTop: '.75rem' }}>{tr('تُحجز الرحلات عبر المزوّدين وتتحول إلى «صدرت التذكرة» تلقائياً عند الإصدار. السعر الأساسي ونسبة الزيادة لا تظهر للعملاء.', 'Flights are booked through our suppliers and switch to “Ticketed” automatically once issued. The fare and raise are never shown to customers.')}</p>
       {open && (
         <Modal title={open.ref} onClose={() => setOpen(null)}>
           <div className="stack">
             <div><b>{open.outbound.from} → {open.outbound.to}</b> · {open.outbound.departDate}{open.inbound && <> · <b>{open.inbound.from} → {open.inbound.to}</b> {open.inbound.departDate}</>}</div>
-            {open.offer.deepLink && <a className="link-more ltr" href={open.offer.deepLink} target="_blank" rel="noopener noreferrer">{tr('فتح Fly4all', 'Open Fly4all')}</a>}
+            <div className="small ltr">{open.orderIds.map((id, i) => <div key={id}>{open.providers[i] ?? 'shati'}: {id} · {open.providerStatuses[i]}</div>)}</div>
+            {(open.pnrs.length > 0 || open.etickets.length > 0) && <div className="small ltr">PNR {open.pnrs.join(', ') || '—'} · E-ticket {open.etickets.join(', ') || '—'}</div>}
+            {open.pdfUrls.filter((u) => /^https?:\/\//.test(u)).map((u, i) => <a key={u} className="link-more" href={u} target="_blank" rel="noopener noreferrer">{tr('ملف التذكرة', 'Ticket PDF')} {i + 1}</a>)}
             <div className="tbl-wrap"><table className="tbl"><thead><tr><th>{tr('الاسم', 'Name')}</th><th>{tr('الميلاد', 'DOB')}</th><th>{tr('الجواز', 'Passport')}</th><th>{tr('الانتهاء', 'Expiry')}</th><th>{tr('الجنسية', 'Nationality')}</th></tr></thead>
               <tbody>{open.passengers.map((p, i) => <tr key={i}><td>{p.title} {p.firstName} {p.lastName} <span className="muted small">({p.type})</span></td><td className="ltr">{p.dob}</td><td className="ltr">{p.passport}</td><td className="ltr">{p.passportExpiry}</td><td>{p.nationality}</td></tr>)}</tbody></table></div>
             <div className="small">{open.contact.name} · <span className="ltr">{open.contact.phone}</span> · <span className="ltr">{open.contact.email}</span></div>
             <div className="field"><label htmlFor="nts">{tr('ملاحظات داخلية', 'Internal notes')}</label><textarea id="nts" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
-            <button className="btn btn-primary" onClick={() => run(() => api.patch(`/fly4all/bookings/${open.ref}/notes`, { notes }), tr('تم الحفظ', 'Saved'))}>{tr('حفظ الملاحظات', 'Save notes')}</button>
+            <button className="btn btn-primary" onClick={() => run(() => api.patch(`/flights/bookings/${open.ref}/notes`, { notes }), tr('تم الحفظ', 'Saved'))}>{tr('حفظ الملاحظات', 'Save notes')}</button>
           </div>
         </Modal>
       )}

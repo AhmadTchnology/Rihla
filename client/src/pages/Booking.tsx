@@ -3,8 +3,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Plane, Printer, Ticket, XCircle } from 'lucide-react';
 import { ApiError, useAsync } from '../lib/api';
 import { useI18n, time, dur } from '../lib/i18n';
+import { FlightDetails } from '../components/FlightDetails';
 import { loadReceipt } from '../lib/draft';
-import { trackBooking } from '../lib/fly4all';
+import { trackBooking } from '../lib/flights';
 import { useAirports } from '../lib/meta';
 import type { Booking, BookingLegView, BookingView } from '../lib/types';
 
@@ -43,6 +44,8 @@ function Leg({ leg, title }: { leg: BookingLegView; title: string }) {
       <b>{city(leg.from)} {lang === 'ar' ? '←' : '→'} {city(leg.to)}</b>
       <span className="muted small">{date(leg.departDate, 'long')} · <span className="num ltr">{time(leg.departAt)}–{time(leg.arriveAt)}</span></span>
       <span className="muted small">{leg.airline} {leg.flightNumbers.join(', ')} {dur(leg.durationMinutes, lang) && `· ${dur(leg.durationMinutes, lang)}`} · {stops === 0 ? tr('مباشرة', 'Direct') : `${stops} ${tr('توقف', stops === 1 ? 'stop' : 'stops')}${leg.via.length ? ` (${leg.via.join(', ')})` : ''}`}</span>
+      {leg.baggage && <span className="muted small">{tr('الأمتعة', 'Baggage')}: <span className="ltr">{leg.baggage}</span></span>}
+      <FlightDetails segments={leg.segments} />
     </div>
   );
 }
@@ -57,6 +60,9 @@ function BookingDetails({ b }: { b: BookingView }) {
   return (
     <div className="panel panel-pad stack">
       <div className="row between wrap"><div><div className="muted small">{tr('رقم الحجز', 'Booking reference')}</div><b className="ref ltr">{b.ref}</b></div><span className={`badge ${st[0]}`}>{st[1]}</span></div>
+      {!!b.pnrs?.length && <div className="row between"><span className="muted">{tr('رمز الحجز لدى شركة الطيران (PNR)', 'Airline booking code (PNR)')}</span><b className="ltr">{b.pnrs.join(', ')}</b></div>}
+      {!!b.etickets?.length && <div className="row between"><span className="muted">{tr('أرقام التذاكر الإلكترونية', 'E-ticket numbers')}</span><b className="ltr">{b.etickets.join(', ')}</b></div>}
+      {b.needsAttention && <div className="alert alert-err">{tr('توجد مشكلة في إصدار إحدى الرحلات. سيتصل بك فريقنا.', 'There is a problem issuing one of your flights. Our team will contact you.')}</div>}
       <Leg leg={b.outbound} title={b.inbound ? tr('الذهاب', 'Outbound') : tr('الرحلة', 'Flight')} />
       {b.inbound && <Leg leg={b.inbound} title={tr('العودة', 'Return')} />}
       <div>
@@ -65,7 +71,6 @@ function BookingDetails({ b }: { b: BookingView }) {
       </div>
       <div className="row between"><span className="muted">{tr('طريقة الدفع', 'Payment')}</span><span>{pay[b.payment] ?? b.payment}</span></div>
       <div className="row between"><span className="muted">{tr('الإجمالي', 'Total')}</span><b className="num">{money(b.total)}</b></div>
-      {b.infantsNotPriced && <div className="alert alert-info">{tr('أسعار الرضّع غير مشمولة في الإجمالي؛ سيؤكّدها فريقنا معك.', 'Infant fares are not included in the total; our team will confirm them with you.')}</div>}
     </div>
   );
 }
@@ -78,9 +83,13 @@ export default function BookingPage() {
   const [typed, setTyped] = useState('');
   const local = loadReceipt(ref);
   const { data, error, loading } = useAsync<BookingView | null>(async () => {
-    if (local) return local;
-    try { return await trackBooking(ref, email || undefined); }
-    catch (e) { if (e instanceof ApiError && e.status === 404 && !email) return null; throw e; }
+    // Always ask the server, so status, PNR and e-tickets are current. The receipt covers a failed lookup.
+    try { return await trackBooking(ref, email || local?.contact.email); }
+    catch (e) {
+      if (local) return local;
+      if (e instanceof ApiError && e.status === 404 && !email) return null;
+      throw e;
+    }
   }, [ref, email]);
 
   const b = data;

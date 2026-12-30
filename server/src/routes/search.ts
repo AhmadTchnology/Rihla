@@ -1,19 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { config } from '../config';
 import { airports } from '../data/airports';
 import { requests } from '../db/requests';
 import { getPricingSettings } from '../db/settings';
 import { limit } from '../lib/auth';
-import { round2 } from '../lib/fly4allPricing';
+import { round2 } from '../lib/pricing';
 import { esc, sendAdminNotice } from '../lib/mailer';
-import { cheapestByDestination } from '../scrapers/fly4all/cache';
+import { cheapestByDestination } from '../db/offers';
 
 export const search = Router();
 
 search.get('/meta/airports', (_req, res) => {
-  // Short TTL so newly supported destinations reach returning visitors promptly.
-  res.set('Cache-Control', 'public, max-age=300');
+  res.set('Cache-Control', 'public, max-age=86400'); // about 4,000 rows that rarely change
   res.json(airports);
 });
 
@@ -28,30 +26,21 @@ search.get('/meta/settings', async (_req, res) => {
  * Home page: cheapest recent fare from Baghdad per destination (admin raise applied, never the base fare).
  * Hotels have no data source yet, so the client shows a coming-soon state.
  */
+const POPULAR = ['IST', 'DXB', 'BEY', 'AMM', 'CAI', 'IKA', 'MHD', 'SYZ', 'IFN', 'DOH', 'AYT'];
+
 search.get('/content/home', async (_req, res) => {
-  // Shati Search offers are valid for 15 minutes, so only very recent fares are shown on the home page.
-  const freshMinutes = config.flightProvider === 'api' ? 15 : 24 * 60;
-  const [raw, settings] = await Promise.all([cheapestByDestination('BGW', freshMinutes).catch(() => []), getPricingSettings()]);
-  const destinations = raw.map((r) => {
-    const a = airports.find((x) => x.code === r.code);
-    return {
-      code: r.code, cityEn: a?.cityEn ?? r.code, cityAr: a?.cityAr ?? r.code,
-      countryEn: a?.countryEn ?? '', countryAr: a?.countryAr ?? '',
-      from: r.from == null ? null : round2(r.from * (1 + settings.flightsAdjustPct / 100)),
-    };
-  });
-  // Keep requested regional destinations discoverable on the home page even before
-  // a Baghdad fare has been cached; the cards link to normal live flight search.
-  const visibleCodes = new Set(destinations.map((d) => d.code));
-  for (const code of ['BEY', 'IKA', 'MHD', 'SYZ', 'IFN']) {
+  const [fares, settings] = await Promise.all([
+    cheapestByDestination('BGW').catch(() => new Map<string, number>()), getPricingSettings(),
+  ]);
+  // Fares only exist while a recent search is valid; popular destinations are listed either way.
+  const destinations = [...new Set([...fares.keys(), ...POPULAR])].flatMap((code) => {
     const a = airports.find((x) => x.code === code);
-    if (a && !visibleCodes.has(code)) {
-      destinations.push({
-        code: a.code, cityEn: a.cityEn, cityAr: a.cityAr,
-        countryEn: a.countryEn, countryAr: a.countryAr, from: null,
-      });
-    }
-  }
+    const base = fares.get(code);
+    return a ? [{
+      code, cityEn: a.cityEn, cityAr: a.cityAr, countryEn: a.countryEn, countryAr: a.countryAr,
+      from: base == null ? null : round2(base * (1 + settings.flightsAdjustPct / 100)),
+    }] : [];
+  }).sort((a, b) => Number(a.from === null) - Number(b.from === null) || (a.from ?? 0) - (b.from ?? 0)).slice(0, 12);
   res.set('Cache-Control', 'public, max-age=60');
   res.json({ destinations, hotels: [], hotelsSoon: true });
 });

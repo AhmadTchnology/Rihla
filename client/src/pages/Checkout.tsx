@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Plane, Wallet, Landmark, Smartphone, Building2, Banknote, Info } from 'lucide-react';
-import { useI18n, time, dur } from '../lib/i18n';
+import { useI18n, time, dur, todayStr } from '../lib/i18n';
+import { FlightDetails } from '../components/FlightDetails';
+import { countryOptions } from '../lib/countries';
 import { useAuth } from '../lib/auth';
 import { ApiError } from '../lib/api';
 import { clearDraft, loadDraft, saveReceipt } from '../lib/draft';
-import { bookTrip, quoteTrip, type BookInput, type Quote } from '../lib/fly4all';
+import { bookTrip, quoteTrip, type BookInput, type Quote } from '../lib/flights';
 import { useAirports } from '../lib/meta';
 import type { FareLeg } from '../lib/types';
 
@@ -19,8 +21,8 @@ const methods: Array<[PayId, typeof Landmark, string, string]> = [
 ];
 
 type PType = 'adult' | 'child' | 'infant';
-interface Pax { type: PType; title: string; firstName: string; lastName: string; dob: string; passport: string; passportExpiry: string; nationality: string }
-const blank = (type: PType): Pax => ({ type, title: type === 'adult' ? 'MR' : 'MSTR', firstName: '', lastName: '', dob: '', passport: '', passportExpiry: '', nationality: 'Iraqi' });
+interface Pax { type: PType; title: string; firstName: string; lastName: string; dob: string; passport: string; passportExpiry: string; nationality: string; nationalId?: string }
+const blank = (type: PType): Pax => ({ type, title: type === 'adult' ? 'MR' : 'MSTR', firstName: '', lastName: '', dob: '', passport: '', passportExpiry: '', nationality: 'IQ' });
 const TITLES: Record<PType, string[]> = { adult: ['MR', 'MRS', 'MS'], child: ['MSTR', 'MISS'], infant: ['MSTR', 'MISS'] };
 
 const latin = /^[A-Za-z][A-Za-z '\-]*$/;
@@ -42,6 +44,7 @@ function Summary({ leg }: { leg: FareLeg }) {
       <b>{city(leg.from)} {lang === 'ar' ? '←' : '→'} {city(leg.to)}</b>
       <span className="muted small">{date((leg.departAt ?? leg.date).slice(0, 10), 'day')} · <span className="num ltr">{time(leg.departAt)}–{time(leg.arriveAt)}</span></span>
       <span className="muted small">{leg.airline} {leg.flightNos.join(', ')} · {dur(leg.durationMin, lang)} · {stops === 0 ? tr('مباشرة', 'Direct') : `${stops} ${tr('توقف', stops === 1 ? 'stop' : 'stops')}${leg.via.length ? ` (${leg.via.join(', ')})` : ''}`}</span>
+      <FlightDetails segments={leg.segments} />
     </div>
   );
 }
@@ -81,7 +84,7 @@ export default function Checkout() {
   if (!flight) return <Navigate to="/" replace />; // hotels have no data source yet
   const label = { adult: tr('بالغ', 'Adult'), child: tr('طفل', 'Child'), infant: tr('رضيع', 'Infant') };
   const lastDate = flight.inbound?.date ?? flight.outbound.date;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
   const minExpiry = new Date(Date.parse(`${lastDate}T00:00:00Z`) + 180 * 86400000).toISOString().slice(0, 10);
 
   const set = (i: number, k: keyof Pax, v: string) => setPax(pax.map((p, n) => (n === i ? { ...p, [k]: k === 'passport' ? v.toUpperCase().replace(/\s/g, '') : v } : p)));
@@ -100,6 +103,7 @@ export default function Checkout() {
       if (!/^[A-Z0-9]{6,12}$/.test(p.passport)) bad.add(`p${i}`);
       if (!p.passportExpiry || p.passportExpiry < minExpiry) { bad.add(`x${i}`); msg ||= tr('يجب أن يكون الجواز صالحاً 6 أشهر على الأقل بعد تاريخ السفر.', 'The passport must be valid for at least 6 months after the trip.'); }
       if (p.nationality.trim().length < 2) bad.add(`n${i}`);
+      if (quote?.requiresNationalId && p.nationality === 'IR' && !/^\d{10}$/.test(p.nationalId?.trim() ?? '')) { bad.add(`i${i}`); msg ||= tr('أدخل الرقم الوطني الإيراني (10 أرقام).', 'Enter the 10 digit Iranian national ID.'); }
     });
     if (contact.name.trim().length < 2) bad.add('cn');
     if (!/^\S+@\S+\.\S+$/.test(contact.email)) bad.add('email');
@@ -116,7 +120,7 @@ export default function Checkout() {
     try {
       const input: BookInput = {
         offerId: flight.outbound.id, returnOfferId: flight.inbound?.id, expectedTotal: quote.total, idempotencyKey: idem.current,
-        passengers: pax.map((p) => ({ ...p, firstName: p.firstName.trim(), lastName: p.lastName.trim(), nationality: p.nationality.trim() })),
+        passengers: pax.map((p) => ({ ...p, firstName: p.firstName.trim(), lastName: p.lastName.trim(), nationality: p.nationality.trim(), nationalId: p.nationality === 'IR' && p.nationalId ? p.nationalId.trim() : undefined })),
         contact: { name: contact.name.trim(), email: contact.email.trim(), phone: contact.phone.trim() },
         payment: pay,
       };
@@ -154,7 +158,7 @@ export default function Checkout() {
         <form onSubmit={submit} noValidate className="co-main">
           <h1>{tr('أكمل الحجز', 'Complete your booking')}</h1>
           {changed && <div className="alert alert-info" role="alert">{tr(`تغيّر السعر من ${money(changed.from)} إلى ${money(changed.to)}. راجع السعر الجديد ثم أكّد الحجز مرة أخرى.`, `The price changed from ${money(changed.from)} to ${money(changed.to)}. Review the new price, then confirm again.`)}</div>}
-          {error && <div className="alert alert-err" role="alert">{error}</div>}
+          {error && <div className="alert alert-err" role="alert">{error} <Link className="link-more" to={`/flights?from=${flight.query.from}&to=${flight.query.to}&date=${flight.query.date}${flight.query.returnDate ? `&ret=${flight.query.returnDate}` : ''}&adults=${flight.query.adults}&children=${flight.query.children}&infants=${flight.query.infants}`}>{tr('ابحث من جديد', 'Search again')}</Link></div>}
 
           <section className="panel panel-pad stack">
             <h3>{tr('بيانات المسافرين', 'Traveler details')}</h3>
@@ -168,8 +172,9 @@ export default function Checkout() {
                   <div className="field"><label htmlFor={`f${i}`}>{tr('الاسم الأول', 'First name')}</label><input id={`f${i}`} dir="ltr" autoComplete="given-name" value={p.firstName} onChange={(e) => set(i, 'firstName', e.target.value)} {...inv(`f${i}`)} /></div>
                   <div className="field"><label htmlFor={`l${i}`}>{tr('اسم العائلة', 'Last name')}</label><input id={`l${i}`} dir="ltr" autoComplete="family-name" value={p.lastName} onChange={(e) => set(i, 'lastName', e.target.value)} {...inv(`l${i}`)} /></div>
                   <div className="field"><label htmlFor={`d${i}`}>{tr('تاريخ الميلاد', 'Date of birth')}</label><input id={`d${i}`} type="date" max={today} value={p.dob} onChange={(e) => set(i, 'dob', e.target.value)} {...inv(`d${i}`)} /></div>
-                  <div className="field"><label htmlFor={`n${i}`}>{tr('الجنسية', 'Nationality')}</label><input id={`n${i}`} dir="ltr" value={p.nationality} onChange={(e) => set(i, 'nationality', e.target.value)} {...inv(`n${i}`)} /></div>
+                  <div className="field"><label htmlFor={`n${i}`}>{tr('الجنسية', 'Nationality')}</label><select id={`n${i}`} value={p.nationality} onChange={(e) => set(i, 'nationality', e.target.value)} {...inv(`n${i}`)}>{countryOptions(lang).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></div>
                   <div className="field"><label htmlFor={`p${i}`}>{tr('رقم جواز السفر', 'Passport number')}</label><input id={`p${i}`} className="ltr" dir="ltr" autoComplete="off" value={p.passport} onChange={(e) => set(i, 'passport', e.target.value)} {...inv(`p${i}`)} /></div>
+                  {quote?.requiresNationalId && p.nationality === 'IR' && <div className="field"><label htmlFor={`i${i}`}>{tr('الرقم الوطني', 'National ID')}</label><input id={`i${i}`} dir="ltr" inputMode="numeric" maxLength={10} value={p.nationalId ?? ''} onChange={(e) => set(i, 'nationalId', e.target.value)} {...inv(`i${i}`)} /></div>}
                   <div className="field"><label htmlFor={`x${i}`}>{tr('انتهاء الجواز', 'Passport expiry')}</label><input id={`x${i}`} type="date" min={minExpiry} value={p.passportExpiry} onChange={(e) => set(i, 'passportExpiry', e.target.value)} {...inv(`x${i}`)} /></div>
                 </div>
               </fieldset>
@@ -200,7 +205,8 @@ export default function Checkout() {
               ? tr('يُخصم المبلغ من رصيد المحفظة فوراً.', 'The amount is deducted from your wallet balance immediately.')
               : tr('لا يُسحب أي مبلغ عبر الموقع. بعد الحجز سيتصل بك فريقنا لترتيب الدفع وإصدار التذاكر.', 'No money is taken on the website. After you book, our team will contact you to arrange payment and issue your tickets.')}</p>
           </section>
-          <button className="btn btn-primary btn-block" style={{ minHeight: 52 }} disabled={busy || !quote}>{busy ? tr('جارٍ التأكيد…', 'Confirming…') : `${tr('تأكيد الحجز', 'Confirm booking')}${quote ? ` · ${money(total)}` : ''}`}</button>
+          {quote?.canBookOnline === false && <div className="alert alert-info">{tr('لإتمام هذا الحجز تواصل معنا للدفع أولاً.', 'To complete this booking, please contact us to pay first.')}</div>}
+          <button className="btn btn-primary btn-block" style={{ minHeight: 52 }} disabled={busy || !quote || quote.canBookOnline === false}>{busy ? tr('جارٍ التأكيد…', 'Confirming…') : `${tr('تأكيد الحجز', 'Confirm booking')}${quote ? ` · ${money(total)}` : ''}`}</button>
         </form>
 
         <aside className="co-side panel">
@@ -218,7 +224,7 @@ export default function Checkout() {
             {quote && quote.agencyRate && <div className="row between small"><span className="muted">{tr('خصم الوكالة', 'Agency discount')}</span><span className="num" style={{ color: 'var(--ok)' }}>−{money(quote.publicTotal - quote.total)}</span></div>}
             {quote && <div className="row between small"><span className="muted">{tr('للمسافر', 'Per traveler')}</span><span className="num">{money(quote.perPerson)}</span></div>}
             <div className="row between"><b>{tr('الإجمالي', 'Total')}</b><b className="num" style={{ fontSize: '1.4rem' }}>{quote ? money(total) : '—'}</b></div>
-            <small className="muted">{tr('شامل الضرائب والرسوم', 'Taxes and fees included')}{quote?.infantsNotPriced ? ` · ${tr('أسعار الرضّع غير مشمولة وسيؤكّدها فريقنا', 'infant fares not included; our team will confirm them')}` : ''}</small>
+            <small className="muted">{tr('شامل الضرائب والرسوم', 'Taxes and fees included')}</small>
           </div>
         </aside>
       </div>

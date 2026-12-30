@@ -16,22 +16,16 @@ function withDbName(url: string, dbName: string): string {
   }
 }
 
-export type FlightProvider = 'scraper' | 'api';
-const rawProvider = (process.env.FLIGHT_PROVIDER ?? 'scraper').trim().toLowerCase();
-const flightProvider: FlightProvider = rawProvider === 'api' || rawProvider === 'shati' ? 'api' : 'scraper';
-
-const scraperDb = process.env.DATABASE_URL ?? '';
-const apiDb = process.env.DATABASE_URL_API || (scraperDb ? withDbName(scraperDb, 'rihla-api') : '');
+function databaseUrl(): string {
+  const base = process.env.DATABASE_URL ?? '';
+  // Kept as before so existing Shati deployments stay on the same database.
+  return process.env.DATABASE_URL_API || (base ? withDbName(base, 'rihla-api') : '');
+}
 
 export const config = {
   port: Number(process.env.PORT ?? 4697),
   jwtSecret: process.env.JWT_SECRET ?? DEV_SECRET,
-  /** Active database for the selected flight provider. */
-  databaseUrl: flightProvider === 'api' ? apiDb : scraperDb,
-  /** Explicit DB URLs (used for migration/bootstrap tooling). */
-  databaseUrlScraper: scraperDb,
-  databaseUrlApi: apiDb,
-  flightProvider,
+  databaseUrl: databaseUrl(),
   isProd,
   /** Origins allowed to call the API with cookies, e.g. https://rihlafly.netlify.app (comma separated). */
   corsOrigins: [
@@ -56,11 +50,10 @@ export function assertProductionConfig(): void {
   if (config.jwtSecret === DEV_SECRET || config.jwtSecret.length < 32 || /change-me/i.test(config.jwtSecret)) {
     problems.push('JWT_SECRET must be a random string of at least 32 characters');
   }
-  if (!config.databaseUrl) {
-    problems.push(config.flightProvider === 'api'
-      ? 'DATABASE_URL_API (or DATABASE_URL) is required when FLIGHT_PROVIDER=api'
-      : 'DATABASE_URL is required');
-  }
+  if (!config.databaseUrl) problems.push('DATABASE_URL_API (or DATABASE_URL) is required');
+  if (!process.env.SHATI_API_KEY && !process.env.SAFARARA_API_KEY) problems.push('Set SHATI_API_KEY and/or SAFARARA_API_KEY');
+  // Without this Shati falls back to its sandbox, which returns made-up flights.
+  if (process.env.SHATI_API_KEY && !process.env.SHATI_API_BASE_URL) problems.push('SHATI_API_BASE_URL is required (production: https://core.shati.net/api)');
   if (!config.corsOrigins.length) problems.push('CORS_ORIGINS must list your site origin(s), e.g. https://yourdomain.com');
   if (config.cookieSameSite === 'none' && !isProd) problems.push('COOKIE_SAMESITE=none requires HTTPS');
   if (problems.length) throw new Error(`Invalid production configuration:\n - ${problems.join('\n - ')}`);

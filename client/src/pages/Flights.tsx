@@ -1,30 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plane, SlidersHorizontal, SearchX, RefreshCw } from 'lucide-react';
+import { Plane, SlidersHorizontal, SearchX } from 'lucide-react';
 import { SearchBox } from '../components/SearchBox';
 import { TopBar } from '../components/ui';
-import { useI18n, time, dur } from '../lib/i18n';
+import { useI18n, time, dur, dayShift, todayStr } from '../lib/i18n';
+import { FlightDetails } from '../components/FlightDetails';
+import { FareExtras } from '../components/FareExtras';
 import { useAirports } from '../lib/meta';
 import { saveDraft } from '../lib/draft';
 import { useAuth } from '../lib/auth';
-import { fetchFares } from '../lib/fly4all';
+import { fetchFares, type FareQuery } from '../lib/flights';
 import type { FareLeg, FareList, FlightQuery } from '../lib/types';
 
 /** Loads fares for one direction, surviving the "searching" phase of a live fetch. */
-function useFares(from?: string, to?: string, date?: string) {
-  const [state, setState] = useState<{ data: FareList | null; error: unknown; loading: boolean; searching: boolean }>({ data: null, error: null, loading: !!(from && to && date), searching: false });
+function useFares(query: FareQuery | null) {
+  const key = query ? JSON.stringify(query) : '';
+  const [state, setState] = useState<{ data: FareList | null; error: unknown; loading: boolean; searching: boolean }>({ data: null, error: null, loading: !!query, searching: false });
   useEffect(() => {
-    if (!from || !to || !date) { setState({ data: null, error: null, loading: false, searching: false }); return; }
+    if (!key) { setState({ data: null, error: null, loading: false, searching: false }); return; }
     const ac = new AbortController();
     setState({ data: null, error: null, loading: true, searching: false });
-    fetchFares({ from, to, date }, {
+    fetchFares(JSON.parse(key) as FareQuery, {
       signal: ac.signal,
       onSearching: () => setState((s) => (s.searching ? s : { ...s, searching: true })),
-      onStale: (d) => setState((s) => ({ ...s, data: d })),
     }).then((data) => setState({ data, error: null, loading: false, searching: false }))
       .catch((error) => { if (!ac.signal.aborted) setState({ data: null, error, loading: false, searching: false }); });
     return () => ac.abort();
-  }, [from, to, date]);
+  }, [key]);
   return state;
 }
 
@@ -50,17 +52,10 @@ function LegRow({ leg }: { leg: FareLeg }) {
         <div className="leg-line"><span /><Plane size={14} /></div>
         <small className={stops ? 'stop' : 'muted'}>{label}</small>
       </div>
-      <div className="leg-time"><b className="num ltr">{time(leg.arriveAt)}</b><small className="muted">{leg.to}</small></div>
+      <div className="leg-time"><b className="num ltr">{time(leg.arriveAt)}{dayShift(leg.departAt, leg.arriveAt) > 0 && <sup> +{dayShift(leg.departAt, leg.arriveAt)}</sup>}</b><small className="muted">{leg.to}</small></div>
     </div>
   );
 }
-
-const ago = (iso: string, tr: (ar: string, en: string) => string) => {
-  const m = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  if (m < 60) return tr(`${m} دقيقة`, `${m} min`);
-  const h = Math.round(m / 60);
-  return h < 48 ? tr(`${h} ساعة`, `${h} h`) : tr(`${Math.round(h / 24)} يوم`, `${Math.round(h / 24)} days`);
-};
 
 export default function Flights() {
   const { tr, money, lang, date, err } = useI18n();
@@ -76,10 +71,11 @@ export default function Flights() {
     from: q.from, to: q.to, date: q.date, returnDate: q.ret || undefined,
     adults: Math.max(1, +q.adults || 1), children: Math.max(0, +q.children || 0), infants: Math.max(0, +q.infants || 0),
   };
-  const paying = query.adults + query.children;
+  const party = query.adults + query.children + query.infants;
+  const pax = { adults: query.adults, children: query.children, infants: query.infants };
 
-  const out = useFares(valid ? q.from : undefined, q.to, q.date);
-  const back = useFares(valid && round ? q.to : undefined, q.from, q.ret);
+  const out = useFares(valid ? { from: q.from, to: q.to, date: q.date, ...pax } : null);
+  const back = useFares(valid && round ? { from: q.to, to: q.from, date: q.ret, ...pax } : null);
 
   // Round trip: pick the outbound flight first, then the return.
   const [chosen, setChosen] = useState<FareLeg | null>(null);
@@ -87,7 +83,7 @@ export default function Flights() {
   const step = round && chosen ? 'ret' : 'out';
   const cur = step === 'ret' ? back : out;
   const data = cur.data;
-  const base = chosen && step === 'ret' ? chosen.price : 0; // per-adult price already picked
+  const base = chosen && step === 'ret' ? chosen.price : 0; // outbound total already picked
 
   const [sort, setSort] = useState<'price' | 'fast' | 'early'>('price');
   const [stops, setStops] = useState<'any' | 'direct'>('any');
@@ -96,7 +92,8 @@ export default function Flights() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => { setOff([]); setMaxP(null); }, [step, key]);
 
-  const offers = data?.offers ?? [];
+  // A return flight must leave after the outbound one lands (both times are local to that airport).
+  const offers = useMemo(() => (data?.offers ?? []).filter((o) => step !== 'ret' || !chosen?.arriveAt || !o.departAt || o.departAt > chosen.arriveAt), [data, step, chosen]);
   const top = useMemo(() => Math.ceil(Math.max(0, ...offers.map((o) => o.price + base)) / 10) * 10, [offers, base]);
   const airlinesList = useMemo(() => [...new Set(offers.map((o) => o.airline).filter((a): a is string => !!a))].sort(), [offers]);
   const shown = useMemo(() => {
@@ -157,17 +154,11 @@ export default function Flights() {
               </div>
             )}
             {data?.agencyRate && <div className="alert alert-info" style={{ marginBottom: '1rem' }}>{tr(`أسعار الوكالة مفعّلة: خصم ${agency?.discountPct}% عن السعر العام.`, `Agency rates are on: ${agency?.discountPct}% below public prices.`)}</div>}
-            {query.infants > 0 && <div className="alert alert-info" style={{ marginBottom: '1rem' }}>{tr('أسعار الرضّع غير مشمولة هنا؛ سيؤكّد فريقنا سعرهم معك.', 'Infant fares are not included here; our team will confirm them with you.')}</div>}
-            {data?.stale && (
-              <div className="alert alert-info" style={{ marginBottom: '1rem' }}>
-                <RefreshCw size={14} style={{ verticalAlign: '-2px' }} /> {tr(`آخر تحديث لهذه الأسعار قبل ${ago(data.fetchedAt, tr)}. نتحقق من السعر مجدداً قبل الحجز.`, `These fares were last updated ${ago(data.fetchedAt, tr)} ago. We re-check the price before you book.`)}
-              </div>
-            )}
             {step === 'out' && data && data.dateStrip.length > 0 && (
               <div className="datestrip" role="group" aria-label={tr('أسعار الأيام المجاورة', 'Nearby dates')}>
                 {data.dateStrip.map((d) => (
-                  <button key={d.date} disabled={d.price === null} data-on={d.date === q.date} onClick={() => pickDate(d.date)}>
-                    <span>{date(d.date, 'day')}</span><b className="num">{d.price === null ? '—' : money(d.price)}</b>
+                  <button key={d.date} disabled={d.date < todayStr()} data-on={d.date === q.date} onClick={() => pickDate(d.date)}>
+                    <span>{date(d.date, 'day')}</span><b className="num">{d.price === null ? tr('ابحث', 'Search') : money(d.price)}</b>
                   </button>
                 ))}
               </div>
@@ -193,15 +184,16 @@ export default function Flights() {
                 {!!cur.error && <div className="alert alert-err">{err(cur.error)}</div>}
                 {data && !shown.length && <div className="empty panel"><SearchX size={32} /><h3>{offers.length ? tr('لا توجد رحلات بهذه التصفية', 'No flights match these filters') : tr('لا توجد رحلات في هذا التاريخ', 'No flights on this date')}</h3><p>{offers.length ? tr('خفّف التصفية أو غيّر التاريخ.', 'Loosen the filters or change the date.') : tr('جرّب تاريخاً آخر من الشريط أعلاه.', 'Try another date from the strip above.')}</p></div>}
                 {shown.map((o) => {
-                  const perPerson = o.price + base;
+                  const total = o.price + base;
                   return (
                     <article className="fcard" key={o.id}>
-                      <div className="legs"><LegRow leg={o} /></div>
+                      <div className="legs"><LegRow leg={o} /><FlightDetails segments={o.segments} seatsLeft={o.seatsLeft} /><FareExtras leg={o} onPick={select} /></div>
                       <div className="fprice">
                         {data?.agencyRate && o.publicPrice > o.price && <s className="muted small num">{money(o.publicPrice + (chosen?.publicPrice ?? 0))}</s>}
-                        <b className="num">{money(perPerson)}</b>
-                        <small className="muted">{tr('للمسافر الواحد، شامل الضرائب', 'per traveler, taxes included')}</small>
-                        {paying > 1 && <small className="muted num">{tr('المجموع', 'Total')}: {money(perPerson * paying)}</small>}
+                        <b className="num">{money(total)}</b>
+                        <small className="muted">{party > 1 ? tr(`المجموع لـ ${party} مسافرين، شامل الضرائب`, `total for ${party} travelers, taxes included`) : tr('شامل الضرائب', 'taxes included')}</small>
+                        {party > 1 && <small className="muted num">≈ {money(total / party)} {tr('للمسافر', 'per traveler')}</small>}
+                        {o.baggage && <small className="muted">{tr('الأمتعة', 'Baggage')}: <span className="ltr">{o.baggage}</span></small>}
                         <button className="btn btn-primary btn-sm" onClick={() => select(o)}>{round && step === 'out' ? tr('اختيار والمتابعة للعودة', 'Select & choose return') : tr('اختيار', 'Select')}</button>
                       </div>
                     </article>

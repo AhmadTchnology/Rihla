@@ -1,5 +1,5 @@
 -- Rihla base schema (idempotent). Applied at startup by src/db/migrate.ts, followed by migrations/*.sql.
--- Agencies, wallet, service requests and users live here. Fly4all offers and bookings
+-- Agencies, wallet, service requests and users live here. flight offers and bookings
 -- are in migrations/001-003. The legacy `bookings` table below is no longer used.
 
 

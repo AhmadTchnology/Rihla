@@ -1,13 +1,16 @@
+import { MapPin } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { FlightDetails } from '../components/FlightDetails';
 import { Link } from 'react-router-dom';
-import { api, useAsync } from '../lib/api';
+import { api, ApiError, useAsync } from '../lib/api';
 import { useI18n, addDays, todayStr, time, dur } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { useAirports } from '../lib/meta';
+import { Combo, airportOptions } from '../components/SearchBox';
 import { Modal, useToast } from '../components/ui';
 import { SearchBox } from '../components/SearchBox';
 import { BookingsTable, PageTitle, Stat, TxTable } from './shared';
-import { fetchFares, quoteTrip, bookTrip, type Quote } from '../lib/fly4all';
+import { fetchFares, quoteTrip, bookTrip, type Quote } from '../lib/flights';
 import type { Agency, Booking, BookingView, FareLeg, User, WalletTx } from '../lib/types';
 
 function PendingNotice() {
@@ -57,7 +60,7 @@ export function AgencyBook() {
 interface TopupReq { id: string; amount: number; method: string; reference: string; status: string; createdAt: string }
 
 export function AgencyGroups() {
-  const { tr, pick, money, err, date } = useI18n();
+  const { lang, tr, pick, money, err, date } = useI18n();
   const { toast } = useToast();
   const { user, agency, refresh } = useAuth();
   const airports = useAirports();
@@ -69,16 +72,19 @@ export function AgencyGroups() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<BookingView | null>(null);
-  const idem = useState(() => (crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(36).slice(2)).replace(/-/g, ''))[0];
+  const newKey = () => (crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(36).slice(2)).replace(/-/g, '');
+  const [idem, setIdem] = useState(newKey);
+  const [searched, setSearched] = useState(0); // fares are only valid for the number of names they were searched with
 
-  // One traveler per line:  First Last, passport, date of birth, passport expiry   (dates as YYYY-MM-DD)
+  // One traveler per line:  First Last, passport, date of birth, passport expiry, M or F, nationality code (default IQ)
   const parsed = f.list.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-    const [name = '', passport = '', dob = '', passportExpiry = ''] = l.split(',').map((x) => x.trim());
+    const [name = '', passport = '', dob = '', passportExpiry = '', gender = '', nationality = '', nationalId = ''] = l.split(',').map((x) => x.trim());
     const parts = name.split(/\s+/);
-    return { type: 'adult' as const, title: 'MR', firstName: parts[0] ?? '', lastName: parts.slice(1).join(' '), passport: passport.toUpperCase(), dob, passportExpiry, nationality: 'Iraqi' };
+    const g = gender.toUpperCase();
+    return { type: 'adult' as const, title: g === 'F' ? 'MS' : g === 'M' ? 'MR' : '', firstName: parts[0] ?? '', lastName: parts.slice(1).join(' '), passport: passport.toUpperCase(), dob, passportExpiry, nationality: nationality || 'IQ', nationalId: nationalId || undefined };
   });
   const n = parsed.length;
-  const lineErr = parsed.findIndex((p) => !p.firstName || !p.lastName || !/^[A-Z0-9]{6,12}$/.test(p.passport) || !/^\d{4}-\d{2}-\d{2}$/.test(p.dob) || !/^\d{4}-\d{2}-\d{2}$/.test(p.passportExpiry));
+  const lineErr = parsed.findIndex((p) => !p.title || !p.firstName || !p.lastName || !/^[A-Z0-9]{6,12}$/.test(p.passport) || !/^\d{4}-\d{2}-\d{2}$/.test(p.dob) || !/^\d{4}-\d{2}-\d{2}$/.test(p.passportExpiry));
 
   const city = (c: string) => { const a = airports.find((x) => x.code === c); return a ? pick(a, 'city') : c; };
 
@@ -86,14 +92,14 @@ export function AgencyGroups() {
     e.preventDefault();
     if (n < 10) { toast(tr('المجموعة تبدأ من 10 أسماء.', 'Groups start at 10 names.'), true); return; }
     if (n > 60) { toast(tr('الحد الأقصى 60 اسماً في الحجز الواحد.', 'Maximum 60 names per booking.'), true); return; }
-    if (lineErr >= 0) { toast(tr(`السطر ${lineErr + 1}: الاسم، الجواز، تاريخ الميلاد، انتهاء الجواز (YYYY-MM-DD).`, `Line ${lineErr + 1}: name, passport, date of birth, passport expiry (YYYY-MM-DD).`), true); return; }
+    if (lineErr >= 0) { toast(tr(`السطر ${lineErr + 1}: الاسم، الجواز، تاريخ الميلاد، انتهاء الجواز (YYYY-MM-DD)، M أو F.`, `Line ${lineErr + 1}: name, passport, date of birth, passport expiry (YYYY-MM-DD), M or F.`), true); return; }
     setBusy(true); setOut(null); setBack(null); setPickedOut(null); setPickedBack(null); setQuote(null);
     try {
       const [o, r] = await Promise.all([
-        fetchFares({ from: f.from, to: f.to, date: f.date }),
-        f.ret ? fetchFares({ from: f.to, to: f.from, date: f.ret }) : Promise.resolve(null),
+        fetchFares({ from: f.from, to: f.to, date: f.date, adults: n, children: 0, infants: 0 }),
+        f.ret ? fetchFares({ from: f.to, to: f.from, date: f.ret, adults: n, children: 0, infants: 0 }) : Promise.resolve(null),
       ]);
-      setOut(o.offers); setBack(r ? r.offers : null);
+      setOut(o.offers); setBack(r ? r.offers : null); setSearched(n);
     } catch (x) { toast(err(x), true); }
     setBusy(false);
   };
@@ -106,14 +112,18 @@ export function AgencyGroups() {
 
   const book = async () => {
     if (!pickedOut || !quote || !user) return;
+    if (n !== searched || lineErr >= 0) { toast(tr('تغيّرت قائمة المسافرين. ابحث من جديد.', 'The traveler list changed. Get fares again.'), true); return; }
     setBusy(true);
     try {
       const b = await bookTrip({
         offerId: pickedOut.id, returnOfferId: pickedBack?.id, expectedTotal: quote.total, idempotencyKey: idem,
         passengers: parsed, contact: { name: user.name, email: user.email, phone: agency?.phone ?? user.phone ?? '' }, payment: 'wallet',
       });
-      setDone(b); await refresh();
-    } catch (x) { toast(err(x), true); }
+      setDone(b); setIdem(newKey()); setOut(null); setBack(null); setPickedOut(null); setPickedBack(null); setQuote(null); await refresh();
+    } catch (x) {
+      toast(err(x), true);
+      if (x instanceof ApiError && x.code === 'PRICE_CHANGED') { setIdem(newKey()); setQuote(null); await price(pickedOut, pickedBack); }
+    }
     setBusy(false);
   };
 
@@ -121,9 +131,9 @@ export function AgencyGroups() {
     <div className="tbl-wrap"><table className="tbl"><tbody>
       {rows.slice(0, 8).map((o) => (
         <tr key={o.id} data-on={picked?.id === o.id}>
-          <td><b>{o.airline}</b><div className="muted small ltr">{o.flightNos.join(' · ')} · {time(o.departAt)} {dur(o.durationMin, 'en') && `· ${dur(o.durationMin, 'en')}`}</div></td>
+          <td><b>{o.airline}</b><div className="muted small ltr">{o.flightNos.join(' · ')} · {time(o.departAt)} {dur(o.durationMin, 'en') && `· ${dur(o.durationMin, 'en')}`}</div><FlightDetails segments={o.segments} seatsLeft={o.seatsLeft} /></td>
           <td className="small">{o.stops ? `${o.stops} ${tr('توقف', 'stop')}${o.via.length ? ` (${o.via.join(', ')})` : ''}` : tr('مباشرة', 'Direct')}</td>
-          <td className="num"><b>{money(o.price)}</b><div className="muted small">{tr('للفرد', 'per person')}</div></td>
+          <td className="num"><b>{money(o.price)}</b><div className="muted small">{tr('المجموع', 'group total')}</div></td>
           <td style={{ textAlign: 'end' }}><button className={`btn btn-sm ${picked?.id === o.id ? 'btn-outline' : 'btn-primary'}`} onClick={() => onPick(o)}>{picked?.id === o.id ? tr('تم الاختيار', 'Selected') : tr('اختيار', 'Select')}</button></td>
         </tr>))}
       {!rows.length && <tr><td className="muted">{tr('لا توجد رحلات في هذا التاريخ.', 'No flights on this date.')}</td></tr>}
@@ -137,13 +147,13 @@ export function AgencyGroups() {
       <form className="panel panel-pad stack" onSubmit={search}>
         <div className="form-grid">
           {(['from', 'to'] as const).map((k) => (
-            <div className="field" key={k}><label htmlFor={`g${k}`}>{k === 'from' ? tr('من', 'From') : tr('إلى', 'To')}</label>
-              <select id={`g${k}`} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })}>{airports.map((a) => <option key={a.code} value={a.code}>{pick(a, 'city')} ({a.code})</option>)}</select></div>
+            <Combo key={k} label={k === 'from' ? tr('من', 'From') : tr('إلى', 'To')} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })}
+              options={airportOptions(airports, lang)} placeholder={tr('مدينة أو مطار', 'City or airport')} icon={<MapPin size={18} />} />
           ))}
           <div className="field"><label htmlFor="gd">{tr('المغادرة', 'Depart')}</label><input id="gd" type="date" min={todayStr()} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></div>
           <div className="field"><label htmlFor="gr">{tr('العودة (اختياري)', 'Return (optional)')}</label><input id="gr" type="date" min={f.date} value={f.ret} onChange={(e) => setF({ ...f, ret: e.target.value })} /></div>
-          <div className="field full"><label htmlFor="gl">{tr('المسافرون: سطر لكل مسافر: الاسم، رقم الجواز، تاريخ الميلاد، انتهاء الجواز', 'Travelers: one per line: name, passport number, date of birth, passport expiry')}</label>
-            <textarea id="gl" dir="ltr" rows={8} placeholder={'Ali Hassan, A1234567, 1990-05-01, 2032-01-01\nSara Kareem, B7654321, 1992-03-12, 2033-06-30'} value={f.list} onChange={(e) => setF({ ...f, list: e.target.value })} />
+          <div className="field full"><label htmlFor="gl">{tr('المسافرون: سطر لكل مسافر: الاسم، رقم الجواز، تاريخ الميلاد، انتهاء الجواز، M أو F، رمز الجنسية (اختياري)، الرقم الوطني (للإيرانيين)', 'Travelers: one per line: name, passport number, date of birth, passport expiry, M or F, nationality code (optional)')}</label>
+            <textarea id="gl" dir="ltr" rows={8} placeholder={'Ali Hassan, A1234567, 1990-05-01, 2032-01-01, M\nSara Kareem, B7654321, 1992-03-12, 2033-06-30, F, LB'} value={f.list} onChange={(e) => setF({ ...f, list: e.target.value })} />
             <small className="muted">{n} {tr('مسافراً', 'travelers')} · {tr('التواريخ بصيغة YYYY-MM-DD، والأسماء بحروف لاتينية', 'dates as YYYY-MM-DD, names in Latin letters')}</small></div>
         </div>
         <button className="btn btn-primary" disabled={busy || f.from === f.to}>{busy && !out ? tr('جارٍ البحث…', 'Searching…') : tr('عرض الأسعار', 'Get fares')}</button>

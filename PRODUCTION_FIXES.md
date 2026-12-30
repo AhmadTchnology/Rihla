@@ -1,5 +1,7 @@
 # Production readiness fixes (on top of 8620fba)
 
+> Historical note: this describes the earlier scraper-based version. The scraper has since been removed; see README.md.
+
 Everything below is implemented in this branch, covered by tests where it matters (`npm test`: 13 unit/edge tests plus 25 end-to-end tests against real PostgreSQL with a fake Fly4all provider and a fake email webhook).
 
 ## Prices (wrong or missing)
