@@ -130,10 +130,12 @@ export function mapInventory(o: SafInventory, p: SearchParams, pax: PaxCounts, r
 }
 
 async function search(p: SearchParams, pax: PaxCounts, rates: Rates): Promise<FlightOffer[]> {
+  // These flags require city IATA codes (e.g. THR), but our airport picker sends airport codes (e.g. IKA).
+  // With the flags off, any airport code works and we search the exact airports the traveler selected.
   const body = {
     tripType: 'ONE_WAY', cabinType: 'ECONOMY', departureDate: [p.date], origin: [p.from], destination: [p.to],
     adults: pax.adults, children: pax.children, infants: pax.infants,
-    allOriginAirports: true, allDestinationAirports: true,
+    allOriginAirports: false, allDestinationAirports: false,
   };
   const deadline = Date.now() + SEARCH_BUDGET_MS();
   for (;;) {
