@@ -4,21 +4,30 @@ export type AgencyStatus = 'pending' | 'active' | 'suspended';
 export interface Agency { id: string; name: string; licenseNo: string; city: string; phone: string; status: AgencyStatus; discountPct: number; walletBalance: number; createdAt: string; bookings?: number }
 export interface Session { user: User | null; agency: Agency | null }
 
-export interface Airport { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; nameEn: string; lat: number; lon: number; tz: number }
+export interface Airport { code: string; cityEn: string; cityAr: string; countryEn: string; countryAr: string; countryCode: string; nameEn: string; major: boolean }
 export interface HotelCity { id: string; en: string; ar: string; countryEn: string; countryAr: string }
 
 export interface FlightQuery { from: string; to: string; date: string; returnDate?: string; adults: number; children: number; infants: number }
 
-/** One flight as returned by /api/fly4all/flights: price is per adult, already including the Rihla raise (or agency rate). */
+export interface Segment {
+  from: string; fromName: string | null; to: string; toName: string | null;
+  departAt: string | null; arriveAt: string | null; durationMinutes: number | null;
+  flightNumber: string | null; airline: string | null; airlineCode?: string | null; cabin: string | null; fareClass: string | null;
+  aircraft: string | null; baggage: string | null;
+}
+
+/** One flight from /api/flights: price is the total for all searched travelers, raise or agency rate included. */
 export interface FareLeg {
   id: string; from: string; to: string; date: string;
   airline: string | null; airlineLogo: string | null; flightNos: string[];
   departAt: string | null; arriveAt: string | null; durationMin: number | null;
   stops: number | null; via: string[];
   price: number; publicPrice: number;
+  segments: Segment[]; baggage: string | null; seatsLeft: number | null;
+  fareName?: string | null; refundable?: boolean | null; requiresNationalId?: boolean; hasFareOptions?: boolean;
 }
 export interface FareList {
-  from: string; to: string; date: string; fetchedAt: string; stale: boolean; agencyRate: boolean;
+  from: string; to: string; date: string; fetchedAt: string; agencyRate: boolean;
   offers: FareLeg[]; dateStrip: { date: string; price: number | null }[];
 }
 
@@ -97,6 +106,7 @@ export type Draft =
 export interface BookingLegView {
   from: string; to: string; departDate: string; airline: string | null; airlineLogo: string | null; flightNumbers: string[];
   departAt: string | null; arriveAt: string | null; durationMinutes: number | null; stops: number | null; via: string[];
+  baggage: string | null; segments: Segment[];
 }
 export interface BookingView {
   ref: string; status: 'confirmed' | 'ticketed' | 'cancelled'; createdAt: string;
@@ -104,5 +114,5 @@ export interface BookingView {
   passengers: Array<{ type: 'adult' | 'child' | 'infant'; title: string; firstName: string; lastName: string; dob: string; passport: string; nationality: string }>;
   pax: { adults: number; children: number; infants: number };
   contact: { name: string; email: string; phone: string };
-  total: number; currency: string; payment: string; infantsNotPriced: boolean;
+  total: number; currency: string; payment: string; pnrs: string[]; etickets: string[]; needsAttention?: boolean;
 }

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { airportByCode } from '../data/airports';
-import { searchShatiRaw } from '../lib/shatiApi';
+import { shatiProvider } from '../lib/providers/shati';
 
 const router = Router();
 
@@ -35,7 +35,7 @@ router.get('/check', async (req, res) => {
         // Search from BGW to the code. An invalid location makes Shati
         // return an error (e.g. 1020022); a valid location yields a
         // (possibly empty) result without throwing.
-        await searchShatiRaw({ from: 'BGW', to: code, date: futureDate() }, { adults: 1, children: 0, infants: 0 }, false);
+        await shatiProvider.search({ from: 'BGW', to: code, date: futureDate() }, { adults: 1, children: 0, infants: 0 }, {});
         shatiAvailable = true;
       } catch (e: any) {
         shatiError = e?.message || 'Shati check failed';

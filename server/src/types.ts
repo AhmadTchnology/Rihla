@@ -82,3 +82,53 @@ declare global {
     }
   }
 }
+
+export interface PaxCounts { adults: number; children: number; infants: number }
+
+export interface SearchParams {
+  /** IATA code, e.g. BGW */
+  from: string;
+  to: string;
+  /** YYYY-MM-DD */
+  date: string;
+}
+
+export interface Segment {
+  from: string; fromName: string | null; to: string; toName: string | null;
+  departAt: string | null; arriveAt: string | null; durationMinutes: number | null;
+  flightNumber: string | null; airline: string | null; airlineCode: string | null; cabin: string | null; fareClass: string | null;
+  aircraft: string | null; baggage: string | null;
+}
+
+export type ProviderName = 'shati' | 'safarara';
+
+export interface CancellationRule {
+  title?: string; description?: string; origin?: string; destination?: string;
+  penalties: Array<{ passengerTypeCode: string; type: 'PERCENTAGE' | 'AMOUNT'; value: number; currency?: string }>;
+}
+
+export interface FlightOffer {
+  id: string;
+  provider: ProviderName;
+  /** The provider's own total, sent back unchanged when booking. */
+  providerAmount: string;
+  providerCurrency: string;
+  fareName?: string | null;
+  refundable?: boolean | null;
+  airline: string | null;
+  airlineLogo: string | null;
+  flightNumbers: string[];
+  from: string;
+  to: string;
+  departAt: string | null;
+  arriveAt: string | null;
+  durationMinutes: number | null;
+  stops: number;
+  via: string[];
+  /** Wholesale total in USD for the whole passenger mix. Never show this raw value to customers. */
+  price: number;
+  currency: string;
+  segments: Segment[];
+  baggage: string | null;
+  seatsLeft: number | null;
+}

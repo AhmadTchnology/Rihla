@@ -1,5 +1,5 @@
 # Rihla API for Coolify. Build context = this folder (set "Base Directory" to /server in Coolify).
-# The Fly4all fare search talks to an HTTP API, so no browser is needed: a slim Node image is enough.
+# Flights come from the Shati HTTP API, so a slim Node image is enough.
 
 # --- install all deps and compile TypeScript ---
 FROM node:22-bookworm-slim AS build
@@ -20,8 +20,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 # --- runtime ---
 FROM node:22-bookworm-slim AS runner
 ENV NODE_ENV=production \
-    PORT=4697 \
-    FLY4ALL_DEBUG_DIR=/tmp/fly4all
+    PORT=4697
 WORKDIR /app
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist

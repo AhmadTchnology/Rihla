@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { agencies } from '../db/agencies';
-import { bookings, toClientBooking } from '../db/fly4allBookings';
+import { bookings, toClientBooking } from '../db/bookings';
 import { requests } from '../db/requests';
 import { getPricingSettings, setPricingSettings } from '../db/settings';
 import { needPool, users } from '../db/users';
@@ -33,8 +33,8 @@ admin.get('/overview', async (_req, res) => {
 const pct = z.coerce.number().min(-50).max(500);
 admin.get('/pricing', async (_req, res) => res.json(await getPricingSettings()));
 admin.put('/pricing', async (req, res) => {
-  const s = z.object({ flightsAdjustPct: pct, hotelsAdjustPct: pct, usdToIqd: z.coerce.number().min(500).max(5000) }).parse(req.body);
-  res.json(await setPricingSettings(s));
+  const s = z.object({ flightsAdjustPct: pct, hotelsAdjustPct: pct, usdToIqd: z.coerce.number().min(500).max(5000), fxRates: z.record(z.string().regex(/^[A-Z]{3}$/), z.coerce.number().positive()).optional() }).parse(req.body);
+  res.json(await setPricingSettings({ ...s, fxRates: s.fxRates ?? (await getPricingSettings()).fxRates }));
 });
 
 admin.get('/agencies', async (_req, res) => res.json(await agencies.list()));

@@ -4,7 +4,7 @@ import type { Airport, HotelCity } from './types';
 
 let airportsP: Promise<Airport[]> | undefined;
 
-export const loadAirports = () => (airportsP ??= api.get<Airport[]>('/meta/airports', { cache: 'no-store' }).then((d) => d ?? []));
+export const loadAirports = () => (airportsP ??= api.get<Airport[]>('/meta/airports').then((d) => d ?? []));
 
 export function useAirports() {
   const [a, setA] = useState<Airport[]>([]);
@@ -12,7 +12,7 @@ export function useAirports() {
   return a;
 }
 
-/** Hotels have no data source yet (Fly4all marks them "Soon"). */
+/** Hotels have no data source yet. */
 export function useHotelCities(): HotelCity[] {
   return [];
 }

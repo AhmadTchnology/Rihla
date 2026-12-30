@@ -1,27 +1,70 @@
-﻿import { useMemo, useRef, useState, type ReactNode } from 'react';
+﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeftRight, BedDouble, CalendarDays, ChevronLeft, ChevronRight, MapPin, Minus, Plane, PlaneTakeoff, Plus, Search, Users } from 'lucide-react';
 import { useI18n, todayStr, addDays } from '../lib/i18n';
-import { api, qs } from '../lib/api';
+import { qs } from '../lib/api';
 import { useAirports, useHotelCities } from '../lib/meta';
 import { useClickAway } from './ui';
+import type { Airport } from '../lib/types';
 
-interface Opt { value: string; label: string; sub: string; search: string }
+export interface Opt { value: string; label: string; sub: string; search: string; code?: string; city?: string; country?: string; countryCode?: string; major?: boolean }
 
-function Combo({ label, value, onChange, options, placeholder, icon, error, onType }: {
-  label: string; value: string; onChange: (v: string) => void; options: Opt[]; placeholder: string; icon: ReactNode; error?: string; onType?: (v: string) => void;
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u064B-\u065F]/g, '').replace(/ٱ/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const HOME = ['BGW', 'EBL', 'BSR', 'NJF', 'ISU', 'IST', 'DXB', 'IKA', 'MHD', 'BEY', 'AMM', 'CAI'];
+
+export function airportOptions(airports: Airport[], lang: 'ar' | 'en'): Opt[] {
+  return airports.map((a) => {
+    const city = lang === 'ar' ? a.cityAr : a.cityEn;
+    const country = lang === 'ar' ? a.countryAr : a.countryEn;
+    return {
+      value: a.code, code: a.code, city: norm(`${a.cityEn} ${a.cityAr}`), country, countryCode: a.countryCode, major: a.major,
+      label: `${city} (${a.code})`, sub: `${a.nameEn}, ${country}`,
+      search: norm(`${a.code} ${a.cityEn} ${a.cityAr} ${a.countryEn} ${a.countryAr} ${a.nameEn}`),
+    };
+  });
+}
+
+/** Exact code, then city prefix, then anything else; major airports first within each. */
+function rank(o: Opt, s: string) {
+  const base = o.code?.toLowerCase() === s ? 0 : o.city?.split(' ').some((w) => w.startsWith(s)) ? 2 : 4;
+  return base + (o.major ? 0 : 1);
+}
+
+export function Combo({ label, value, onChange, options, placeholder, icon, error }: {
+  label: string; value: string; onChange: (v: string) => void; options: Opt[]; placeholder: string; icon: ReactNode; error?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
   const id = useRef(`cb${Math.random().toString(36).slice(2, 7)}`).current;
   const sel = options.find((o) => o.value === value);
-  const list = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return (s ? options.filter((o) => o.search.includes(s)) : options).slice(0, 20);
-  }, [q, options]);
+  const { tr, lang } = useI18n();
+  const [country, setCountry] = useState('');
+  // With nothing typed: popular airports, then every country. Choosing a country lists its airports.
+  const list = useMemo<Opt[]>(() => {
+    const s = norm(q.trim());
+    if (s) return options.filter((o) => o.search.includes(s)).sort((a, b) => rank(a, s) - rank(b, s)).slice(0, 60);
+    if (!options.some((o) => o.countryCode)) return options.slice(0, 20);
+    const row = (value: string, label: string, sub = ''): Opt => ({ value, label, sub, search: '' });
+    if (country) {
+      return [row('back:', tr('كل الدول', 'All countries')),
+        ...options.filter((o) => o.countryCode === country).sort((a, b) => Number(b.major) - Number(a.major) || a.label.localeCompare(b.label, lang))];
+    }
+    const counts = new Map<string, [string, number]>();
+    for (const o of options) counts.set(o.countryCode!, [o.country!, (counts.get(o.countryCode!)?.[1] ?? 0) + 1]);
+    const countries = [...counts].sort((a, b) => Number(b[0] === 'IQ') - Number(a[0] === 'IQ') || a[1][0].localeCompare(b[1][0], lang))
+      .map(([cc, [name, n]]) => row(`cc:${cc}`, name, `${n} ${tr('مطار', n === 1 ? 'airport' : 'airports')}`));
+    return [...HOME.flatMap((c) => options.find((o) => o.value === c) ?? []), ...countries];
+  }, [q, options, country, lang, tr]);
 
-  const pick = (o: Opt) => { onChange(o.value); setOpen(false); setQ(''); };
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => { listRef.current?.querySelector('[data-hi="true"]')?.scrollIntoView({ block: 'nearest' }); }, [hi]);
+  useEffect(() => { listRef.current?.scrollTo(0, 0); }, [country]);
+
+  const pick = (o: Opt) => {
+    if (o.value.startsWith('cc:') || o.value === 'back:') { setCountry(o.value === 'back:' ? '' : o.value.slice(3)); setHi(0); return; }
+    onChange(o.value); setOpen(false); setQ('');
+  };
   return (
     <div className="field combo">
       <label htmlFor={id}>{label}</label>
@@ -30,8 +73,9 @@ function Combo({ label, value, onChange, options, placeholder, icon, error, onTy
         <input
           id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-l`} aria-autocomplete="list" autoComplete="off"
           placeholder={placeholder} value={open ? q : sel?.label ?? ''} aria-invalid={!!error}
-          onFocus={(e) => { setOpen(true); setQ(''); setHi(0); e.currentTarget.select(); }}
-          onChange={(e) => { const v = e.target.value; setQ(v); setHi(0); setOpen(true); if (onType && /^[A-Za-z]{3}$/.test(v.trim())) onType(v.trim().toUpperCase()); }}
+          onFocus={(e) => { setOpen(true); setQ(''); setHi(0); setCountry(''); e.currentTarget.select(); }}
+          onClick={() => setOpen(true)}
+          onChange={(e) => { setQ(e.target.value); setHi(0); setOpen(true); }}
           onBlur={() => setOpen(false)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, list.length - 1)); }
@@ -43,7 +87,7 @@ function Combo({ label, value, onChange, options, placeholder, icon, error, onTy
       </div>
       {error && <span className="err">{error}</span>}
       {open && list.length > 0 && (
-        <ul className="pop combo-list" id={`${id}-l`} role="listbox">
+        <ul ref={listRef} className="pop combo-list" id={`${id}-l`} role="listbox">
           {list.map((o, n) => (
             <li key={o.value} role="option" aria-selected={o.value === value} data-hi={n === hi}
               onMouseDown={(e) => { e.preventDefault(); pick(o); }} onMouseEnter={() => setHi(n)}>
@@ -191,54 +235,21 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
   const paxRef = useRef<HTMLDivElement>(null);
   useClickAway(paxRef, () => setPaxOpen(false), paxOpen);
 
-  // Custom IATA code support: codes typed into a combo that are not in the
-  // local airport list are verified against the /api/airports/check endpoint.
-  const codeCache = useRef(new Map<string, boolean>());
-  const [shatiOpts, setShatiOpts] = useState<Opt[]>([]);
-  const checkAirportCode = async (code: string): Promise<boolean> => {
-    const c = code.toUpperCase();
-    if (codeCache.current.has(c)) return codeCache.current.get(c)!;
-    let ok = false;
-    try {
-      const r = await api.get<{ fromLocal?: boolean; fromShati?: boolean }>(`/airports/check?q=${encodeURIComponent(c)}`);
-      ok = !!(r && (r.fromLocal || r.fromShati));
-    } catch { ok = false; }
-    codeCache.current.set(c, ok);
-    return ok;
-  };
-
-  const airportOpts: Opt[] = [
-    ...airports.map((a) => ({
-      value: a.code, label: `${lang === 'ar' ? a.cityAr : a.cityEn} (${a.code})`, sub: `${a.nameEn}, ${lang === 'ar' ? a.countryAr : a.countryEn}`,
-      search: `${a.code} ${a.cityEn} ${a.cityAr} ${a.countryEn} ${a.countryAr} ${a.nameEn}`.toLowerCase(),
-    })),
-    ...shatiOpts,
-  ];
+  const airportOpts = useMemo(() => airportOptions(airports, lang), [airports, lang]);
   const cityOpts: Opt[] = cities.map((c) => ({
     value: c.id, label: lang === 'ar' ? c.ar : c.en, sub: lang === 'ar' ? c.countryAr : c.countryEn, search: `${c.en} ${c.ar} ${c.countryEn} ${c.countryAr}`.toLowerCase(),
   }));
 
   const paxTotal = f.adults + f.children + f.infants;
 
-  const submitFlights = async () => {
-    const known = new Set(airports.map((a) => a.code));
+  const submitFlights = () => {
     const e: Record<string, string> = {};
-    // Run availability checks for typed codes that are not in the local
-    // list; the search itself is not blocked (the code is still used).
-    const customCodes = [f.from, f.to].filter((c) => c && /^[A-Z]{3}$/.test(c) && !known.has(c));
-    for (const c of customCodes) await checkAirportCode(c);
     if (!f.to) e.to = tr('اختر وجهة السفر', 'Choose a destination');
     else if (f.to === f.from) e.to = tr('الوجهة يجب أن تختلف عن المغادرة', 'Destination must differ from origin');
     if (f.date < today) e.date = tr('التاريخ في الماضي', 'Date is in the past');
     if (round && f.ret < f.date) e.ret = tr('العودة قبل المغادرة', 'Return is before departure');
     setErrs(e);
     if (Object.keys(e).length) return;
-    // Show verified custom codes as selectable options.
-    for (const code of customCodes) {
-      if (codeCache.current.get(code.toUpperCase())) {
-        setShatiOpts((p) => p.some((o) => o.value === code) ? p : [...p, { value: code, label: code, sub: tr('متاح عبر Shati', 'Verified via Shati'), search: code }]);
-      }
-    }
     nav(`${base ?? ''}/flights?${qs({ from: f.from, to: f.to, date: f.date, ret: round ? f.ret : undefined, adults: f.adults, children: f.children, infants: f.infants })}`);
   };
   const submitHotels = () => {
@@ -269,9 +280,9 @@ export function SearchBox({ tab: tabProp, flight, hotel, compact, hideTabs, base
           </div>
           <div className="sb-grid flights">
             <div className="from-to">
-              <Combo label={tr('من', 'From')} value={f.from} onChange={(v) => setF({ ...f, from: v })} options={airportOpts} placeholder={tr('مدينة أو مطار', 'City or airport')} icon={<PlaneTakeoff size={18} />} error={errs.from} onType={(c) => setF({ ...f, from: c })} />
+              <Combo label={tr('من', 'From')} value={f.from} onChange={(v) => setF({ ...f, from: v })} options={airportOpts} placeholder={tr('مدينة أو مطار', 'City or airport')} icon={<PlaneTakeoff size={18} />} />
               <button type="button" className="swap" onClick={() => f.to && setF({ ...f, from: f.to, to: f.from })} aria-label={tr('تبديل', 'Swap')}><ArrowLeftRight size={16} /></button>
-              <Combo label={tr('إلى', 'To')} value={f.to} onChange={(v) => setF({ ...f, to: v })} options={airportOpts} placeholder={tr('إلى أين؟', 'Where to?')} icon={<MapPin size={18} />} error={errs.to} onType={(c) => setF({ ...f, to: c })} />
+              <Combo label={tr('إلى', 'To')} value={f.to} onChange={(v) => setF({ ...f, to: v })} options={airportOpts} placeholder={tr('إلى أين؟', 'Where to?')} icon={<MapPin size={18} />} error={errs.to} />
             </div>
             <DateField label={tr('المغادرة', 'Depart')} value={f.date} min={today} error={errs.date}
               onChange={(v) => setF({ ...f, date: v, ret: f.ret < v ? addDays(v, 7) : f.ret })} />

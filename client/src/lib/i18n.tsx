@@ -46,6 +46,19 @@ const ERRORS: Record<string, [string, string]> = {
   PASSPORT_EXPIRY: ['يجب أن يكون الجواز صالحاً 6 أشهر على الأقل بعد السفر.', 'The passport must be valid for at least 6 months after the trip.'],
   ALREADY_TICKETED: ['صدرت تذاكر هذا الحجز. تواصل مع الدعم لتعديله.', 'This booking is already ticketed. Contact support to change it.'],
   ALREADY_HANDLED: ['تمت معالجة هذا الطلب مسبقاً.', 'This request was already handled.'],
+  PAX_MISMATCH: ['تغيّر عدد المسافرين. ابحث من جديد.', 'The travelers changed. Search again.'],
+  BAD_NATIONALITY: ['اختر جنسية صحيحة لكل مسافر.', 'Choose a valid nationality for every traveler.'],
+  PROVIDER_DECLINED: ['رفض مزوّد الرحلات هذا الحجز. ابحث من جديد.', 'The flight provider declined this booking. Search again.'],
+  PROVIDER_UNAVAILABLE: ['تعذّر الاتصال بمزوّد الرحلات. حاول بعد قليل.', 'Could not reach the flight provider. Try again shortly.'],
+  PROVIDER_BUSY: ['مزوّد الرحلات مشغول. حاول بعد قليل.', 'The flight provider is busy. Try again shortly.'],
+  PROVIDER_NOT_CONFIGURED: ['البحث عن الرحلات غير متاح حالياً.', 'Flight search is not available right now.'],
+  BOOKING_CANCELLED: ['هذا الحجز ملغى. أنشئ حجزاً جديداً.', 'This booking is cancelled. Create a new one.'],
+  NATIONAL_ID_REQUIRED: ['أدخل الرقم الوطني (10 أرقام) لكل مسافر إيراني.', 'Enter the 10 digit national ID for each Iranian traveler.'],
+  PAYMENT_REQUIRED: ['تواصل معنا للدفع وإتمام هذا الحجز.', 'Please contact us to pay for and complete this booking.'],
+  CONTACT_SUPPORT: ['تم حجز مقعدك. تواصل معنا للإلغاء أو الاسترداد.', 'Your seat is reserved. Contact us to cancel or refund.'],
+  PROVIDER_FUNDS: ['لا يمكننا إصدار هذه التذكرة الآن. تواصل معنا.', 'We cannot issue this ticket right now. Please contact us.'],
+  DUPLICATE_PASSENGER: ['يوجد حجز سابق لأحد المسافرين. تواصل معنا.', 'One of these travelers already has a reservation. Contact us.'],
+  TOO_MANY_PASSENGERS: ['لا يمكن حجز هذا العدد عبر الموقع. تواصل معنا.', 'This group cannot be booked online. Contact us.'],
   NETWORK: ['تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مجدداً.', 'Could not reach the server. Check your connection and try again.'],
   API_UNREACHABLE: ['خدمة الحجز غير متاحة مؤقتاً. حاول بعد قليل.', 'The booking service is temporarily unreachable. Try again shortly.'],
   ORIGIN_NOT_ALLOWED: ['هذا الموقع غير مصرّح له بالاتصال بالخدمة.', 'This site is not allowed to use the service.'],
@@ -115,5 +128,8 @@ export const dur = (min: number | null | undefined, lang: Lang) => {
   const h = Math.floor(min / 60), m = min % 60;
   return lang === 'ar' ? `${h}س ${m}د` : `${h}h ${m}m`;
 };
-export const todayStr = () => new Date().toISOString().slice(0, 10);
+/** Today in the visitor's own timezone (UTC would still say yesterday after midnight in Baghdad). */
+export const todayStr = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+/** Calendar days between departure and arrival, shown as +1 on overnight flights. */
+export const dayShift = (from?: string | null, to?: string | null) => (from && to ? Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86400000) : 0);
 export const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);

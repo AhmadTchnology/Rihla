@@ -1,21 +1,39 @@
+import world from './worldAirports.json';
+
 export interface Airport {
   code: string;
   cityEn: string;
   cityAr: string;
   countryEn: string;
   countryAr: string;
+  countryCode: string;
   nameEn: string;
-  lat: number;
-  lon: number;
-  tz: number;
+  /** Large or hand-picked airport: listed first. */
+  major: boolean;
 }
 
-const A = (
-  code: string, cityEn: string, cityAr: string, countryEn: string, countryAr: string,
-  nameEn: string, lat: number, lon: number, tz: number,
-): Airport => ({ code, cityEn, cityAr, countryEn, countryAr, nameEn, lat, lon, tz });
+const enNames = new Intl.DisplayNames(['en'], { type: 'region' });
+const arNames = new Intl.DisplayNames(['ar'], { type: 'region' });
 
-export const airports: Airport[] = [
+/** Arabic city names for common destinations; other cities show their Latin name. */
+const AR = Object.fromEntries(('LHR:لندن LGW:لندن STN:لندن CDG:باريس ORY:باريس FRA:فرانكفورت MUC:ميونخ BER:برلين DUS:دوسلدورف HAM:هامبورغ AMS:أمستردام BRU:بروكسل VIE:فيينا ZRH:زيورخ GVA:جنيف FCO:روما MXP:ميلانو '
+  + 'VCE:البندقية MAD:مدريد BCN:برشلونة LIS:لشبونة ATH:أثينا LCA:لارنكا ARN:ستوكهولم CPH:كوبنهاغن OSL:أوسلو HEL:هلسنكي WAW:وارسو PRG:براغ BUD:بودابست OTP:بوخارست SOF:صوفيا BEG:بلغراد SVO:موسكو DME:موسكو VKO:موسكو LED:سانت_بطرسبرغ '
+  + 'MSQ:مينسك KBP:كييف TBS:تبليسي BUS:باتومي EVN:يريفان GYD:باكو TAS:طشقند ALA:ألماتي DUB:دبلن MAN:مانشستر BHX:برمنغهام ESB:أنقرة ADB:إزمير TZX:طرابزون GZT:غازي_عنتاب ADA:أضنة DLM:دالامان BJV:بودروم '
+  + 'SAW:إسطنبول AUH:أبوظبي SHJ:الشارقة DWC:دبي RKT:رأس_الخيمة MCT:مسقط SLL:صلالة BAH:المنامة KWI:الكويت RUH:الرياض JED:جدة DMM:الدمام MED:المدينة_المنورة TIF:الطائف AHB:أبها SAH:صنعاء ADE:عدن '
+  + 'DAM:دمشق ALP:حلب LTK:اللاذقية AQJ:العقبة TLV:تل_أبيب HBE:الإسكندرية HRG:الغردقة SSH:شرم_الشيخ LXR:الأقصر ASW:أسوان SPX:القاهرة KRT:الخرطوم PZU:بورتسودان TIP:طرابلس MJI:طرابلس BEN:بنغازي TUN:تونس ALG:الجزائر ORN:وهران '
+  + 'CMN:الدار_البيضاء RAK:مراكش RBA:الرباط TNG:طنجة NKC:نواكشوط ADD:أديس_أبابا NBO:نيروبي JIB:جيبوتي MGQ:مقديشو JNB:جوهانسبرغ CPT:كيب_تاون LOS:لاغوس DSS:داكار '
+  + 'THR:طهران MHD:مشهد SYZ:شيراز IFN:أصفهان TBZ:تبريز AWZ:الأهواز KIH:كيش GSM:قشم BND:بندر_عباس ABD:آبادان KSH:كرمانشاه RAS:رشت '
+  + 'KBL:كابول ISB:إسلام_آباد KHI:كراتشي LHE:لاهور DEL:نيودلهي BOM:مومباي MAA:تشيناي BLR:بنغالور HYD:حيدر_آباد COK:كوتشي DAC:دكا CMB:كولومبو MLE:ماليه KTM:كاتماندو '
+  + 'BKK:بانكوك DMK:بانكوك HKT:بوكيت KUL:كوالالمبور SIN:سنغافورة CGK:جاكرتا DPS:بالي MNL:مانيلا SGN:مدينة_هو_تشي_منه HAN:هانوي HKG:هونغ_كونغ PEK:بكين PKX:بكين PVG:شنغهاي CAN:قوانغتشو URC:أورومتشي ICN:سيول NRT:طوكيو HND:طوكيو KIX:أوساكا '
+  + 'SYD:سيدني MEL:ملبورن AKL:أوكلاند JFK:نيويورك EWR:نيويورك IAD:واشنطن ORD:شيكاغو LAX:لوس_أنجلوس SFO:سان_فرانسيسكو DTW:ديترويت IAH:هيوستن MIA:ميامي YYZ:تورونتو YUL:مونتريال GRU:ساو_باولو EZE:بوينس_آيرس MEX:مكسيكو')
+  .split(' ').map((x) => x.split(':')).map(([code, name]) => [code, name.replace(/_/g, ' ')]));
+
+const A = (
+  code: string, cityEn: string, cityAr: string, _countryEn: string, _countryAr: string,
+  nameEn: string, _lat: number, _lon: number, _tz: number,
+) => ({ code, cityEn, cityAr, nameEn });
+
+const curated = [
   A('BGW', 'Baghdad', 'بغداد', 'Iraq', 'العراق', 'Baghdad International', 33.26, 44.23, 3),
   A('EBL', 'Erbil', 'أربيل', 'Iraq', 'العراق', 'Erbil International', 36.24, 43.96, 3),
   A('NJF', 'Najaf', 'النجف', 'Iraq', 'العراق', 'Al Najaf International', 31.99, 44.4, 3),
@@ -43,18 +61,33 @@ export const airports: Airport[] = [
   A('LHR', 'London', 'لندن', 'United Kingdom', 'بريطانيا', 'Heathrow', 51.47, -0.45, 0),
   A('CDG', 'Paris', 'باريس', 'France', 'فرنسا', 'Charles de Gaulle', 49.01, 2.55, 1),
   A('FRA', 'Frankfurt', 'فرانكفورت', 'Germany', 'ألمانيا', 'Frankfurt Airport', 50.03, 8.57, 1),
-  A('OSL', 'Oslo', 'أوسโล', 'Norway', 'نرويج', 'Oslo Gardermoen', 59.65, 10.62, 1),
-  A('WAW', 'Warsaw', 'وارسو', 'Poland', 'بولندا', 'Warsaw Chopin', 52.17, 20.97, 1),
-  A('AMS', 'Amsterdam', 'أمستردام', 'Netherlands', 'هولندا', 'Amsterdam Schiphol', 52.31, 4.76, 1),
-  A('MAD', 'Madrid', 'م드리ده', 'Spain', 'إسبانيا', 'Adolfo Suárez Madrid–Barajas', 40.47, -3.57, 1),
-  A('FCO', 'Rome', 'روما', 'Italy', 'إيطاليا', 'Leonardo da Vinci–Fiumicino', 41.80, 12.24, 1),
-  A('BCN', 'Barcelona', 'برشلونة', 'Spain', 'إسبانيا', 'Barcelona–El Prat', 41.29, 2.08, 1),
-  A('VIE', 'Vienna', 'فيينا', 'Austria', 'النمسا', 'Vienna International', 48.11, 16.57, 1),
-  A('ZRH', 'Zurich', 'زيوريخ', 'Switzerland', 'سويسرا', 'Zurich Airport', 47.45, 8.57, 1),
-  A('MCT', 'Muscat', 'موسكات', 'Oman', 'عمان', 'Muscat International', 23.57, 58.27, 1),
-  A('LIS', 'Lisbon', ' لشبونة', 'Portugal', 'البرتغال', 'Lisbon Portela', 38.77, -9.13, 0),
-  A('HEL', 'Helsinki', 'هلسنكي', 'Finland', 'فنلندا', 'Helsinki Vantaa', 60.32, 24.57, 2),
 ];
+
+const byCode = new Map(curated.map((a) => [a.code, a]));
+const rows = world as Array<[string, string, string, string, number]>;
+
+/** Every airport with scheduled service. Hand-written entries above override the dataset's names. */
+export const airports: Airport[] = rows.map(([code, city, cc, name, large]) => {
+  const own = byCode.get(code);
+  return {
+    code,
+    cityEn: own?.cityEn ?? city,
+    cityAr: own?.cityAr ?? AR[code] ?? city,
+    nameEn: own?.nameEn ?? name,
+    countryCode: cc,
+    countryEn: enNames.of(cc) ?? cc,
+    countryAr: arNames.of(cc) ?? cc,
+    major: !!own || !!AR[code] || large === 1,
+  };
+});
+// City codes we sell that are not airports with scheduled rows of their own (for example THR or a new airport).
+for (const own of curated) {
+  if (!airports.some((a) => a.code === own.code)) {
+    const like = airports.find((a) => a.countryCode === 'IQ')!;
+    airports.push({ ...like, ...own, major: true });
+    console.warn(`[airports] ${own.code} is not in the dataset`);
+  }
+}
 
 export const airportByCode = new Map(airports.map((a) => [a.code, a]));
 export const isIraq = (code: string) => airportByCode.get(code)?.countryEn === 'Iraq';

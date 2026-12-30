@@ -1,17 +1,16 @@
-import { config } from '../config';
-import type { BookingRecord, OfferSnapshot } from '../db/fly4allBookings';
+import type { BookingRecord, OfferSnapshot } from '../db/bookings';
 
 const mask = (s: string) => (s.length > 3 ? `${'•'.repeat(s.length - 3)}${s.slice(-3)}` : s);
 
 const publicLeg = (o: OfferSnapshot) => ({
   from: o.from, to: o.to, departDate: o.departDate, airline: o.airline, airlineLogo: o.airlineLogo,
   flightNumbers: o.flightNumbers, departAt: o.departAt, arriveAt: o.arriveAt, durationMinutes: o.durationMinutes,
-  stops: o.stops, via: o.via ?? [],
+  stops: o.stops, via: o.via ?? [], baggage: o.baggage ?? null, segments: o.segments ?? [],
 });
 
 /**
  * What a customer (or agency) may see about a booking. Deliberately built field by field: the stored snapshot
- * contains the raw Fly4all fare, which must never reach a customer.
+ * contains the wholesale fare, which must never reach a customer.
  */
 export function publicBooking(b: BookingRecord) {
   return {
@@ -26,7 +25,9 @@ export function publicBooking(b: BookingRecord) {
     total: b.finalPrice,
     currency: b.currency,
     payment: b.payment,
-    infantsNotPriced: config.flightProvider !== 'api' && b.pax.infants > 0,
+    needsAttention: !!b.providerInfo.problem,
+    pnrs: b.providerInfo.pnrs ?? [],
+    etickets: b.providerInfo.etickets ?? [],
   };
 }
 
@@ -51,6 +52,9 @@ export function adminBooking(b: BookingRecord) {
     emailAttempts: b.emailAttempts,
     lastEmailError: b.lastEmailError,
     adminNotes: b.adminNotes,
-    shatiOrderIds: b.shatiOrderIds,
+    orderIds: b.orderIds,
+    providers: b.providerInfo.providers ?? [],
+    providerStatuses: b.providerInfo.statuses ?? [],
+    pdfUrls: b.providerInfo.pdfUrls ?? [],
   };
 }

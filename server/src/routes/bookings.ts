@@ -1,11 +1,11 @@
 import { Router } from 'express';
-import { bookings, toClientBooking } from '../db/fly4allBookings';
+import { bookings, toClientBooking } from '../db/bookings';
 import { HttpError, limit, requireRole } from '../lib/auth';
-import { changeStatus } from '../lib/fly4allBookingService';
+import { changeStatus } from '../lib/bookingService';
 
 /**
- * Customer / agency view of Fly4all bookings. Creating bookings and guest lookup live in routes/fly4all.ts
- * (POST /api/fly4all/book, GET /api/fly4all/bookings/:ref).
+ * Customer / agency view of flight bookings. Creating bookings and guest lookup live in routes/flights.ts
+ * (POST /api/flights/book, GET /api/flights/bookings/:ref).
  */
 export const bookingsRouter = Router();
 

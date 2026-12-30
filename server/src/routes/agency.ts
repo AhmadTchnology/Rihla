@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { agencies } from '../db/agencies';
-import { bookings, toClientBooking } from '../db/fly4allBookings';
+import { bookings, toClientBooking } from '../db/bookings';
 import { users } from '../db/users';
 import { HttpError, limit, publicUser, requireRole } from '../lib/auth';
 import { sendAdminNotice, esc } from '../lib/mailer';

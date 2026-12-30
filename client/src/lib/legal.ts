@@ -1,5 +1,5 @@
 /**
- * Baseline legal pages that describe how this site actually works (manual ticketing, passport data, Fly4all as
+ * Baseline legal pages that describe how this site actually works (manual ticketing, passport data, supplier APIs as
  * fare source). They are a starting point, not legal advice: have a lawyer review them, then set
  * VITE_LEGAL_REVIEWED=true in Netlify to remove the "draft" notice shown on these pages.
  */
@@ -10,7 +10,7 @@ export const LEGAL: Record<'privacy' | 'terms' | 'refund', Doc> = {
     en: [
       'What we collect. To book flights we collect your name, email, phone number, and, for each traveler, date of birth, nationality, passport number and passport expiry. If you create an account we also store your email and a hashed password. Agencies provide company details.',
       'Why. We use this data only to search and price flights, make and issue your bookings, contact you about them, process payments you arrange with us, prevent abuse, and meet legal duties.',
-      'Who receives it. Airlines and the ticketing/booking services we use to issue your tickets (including Fly4all) receive the traveler details needed for the ticket. Our hosting, database and email providers process data on our behalf. We do not sell your data.',
+      'Who receives it. Airlines and the ticketing/booking services we use to issue your tickets receive the traveler details needed for the ticket. Our hosting, database and email providers process data on our behalf. We do not sell your data.',
       'Cookies. We use one essential cookie to keep you signed in. We do not use advertising cookies.',
       'Retention. Booking records are kept as long as needed for tickets, accounting and legal requirements. You can ask us to correct or delete your data where the law allows.',
       'Security. Connections use HTTPS, passwords are hashed, and access to booking data is limited to authorised staff. Passport numbers are masked on screens shown to customers.',
@@ -19,7 +19,7 @@ export const LEGAL: Record<'privacy' | 'terms' | 'refund', Doc> = {
     ar: [
       'ما الذي نجمعه. لحجز الطيران نجمع اسمك وبريدك الإلكتروني ورقم هاتفك، ولكل مسافر تاريخ الميلاد والجنسية ورقم الجواز وتاريخ انتهائه. عند إنشاء حساب نخزّن بريدك وكلمة مرور مشفّرة. وتقدّم الوكالات بيانات شركتها.',
       'لماذا. نستخدم البيانات فقط للبحث عن الرحلات وتسعيرها، وإنشاء الحجوزات وإصدار التذاكر، والتواصل معك بشأنها، ومعالجة المدفوعات التي ترتبها معنا، ومنع إساءة الاستخدام، والالتزام بالمتطلبات القانونية.',
-      'من يستلمها. تستلم شركات الطيران وخدمات الحجز والإصدار التي نستخدمها (ومنها Fly4all) بيانات المسافرين اللازمة للتذكرة. ويعالج مزوّدو الاستضافة وقواعد البيانات والبريد البيانات نيابةً عنا. لا نبيع بياناتك.',
+      'من يستلمها. تستلم شركات الطيران وخدمات الحجز والإصدار التي نستخدمها بيانات المسافرين اللازمة للتذكرة. ويعالج مزوّدو الاستضافة وقواعد البيانات والبريد البيانات نيابةً عنا. لا نبيع بياناتك.',
       'ملفات تعريف الارتباط. نستخدم ملفاً أساسياً واحداً لإبقائك مسجّلاً الدخول، ولا نستخدم ملفات إعلانية.',
       'الاحتفاظ. نحتفظ بسجلات الحجز للمدة اللازمة للتذاكر والمحاسبة والمتطلبات القانونية. يمكنك طلب تصحيح بياناتك أو حذفها حيث يسمح القانون.',
       'الأمان. الاتصال عبر HTTPS، وكلمات المرور مشفّرة، والوصول إلى بيانات الحجز محصور بالموظفين المخوّلين. تُخفى أرقام الجوازات في الشاشات المعروضة للعملاء.',

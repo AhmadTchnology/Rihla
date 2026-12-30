@@ -10,13 +10,13 @@ import { runMigrations } from './db/migrate';
 import { pool } from './db/users';
 import { HttpError, loadViewer } from './lib/auth';
 import { emailChannel } from './lib/mailer';
-import { startBackgroundJobs, stopBackgroundJobs } from './lib/fly4allScheduler';
-import { LIVE } from './lib/fly4allSearch';
+import { configuredProviders } from './lib/providers';
+import { startBackgroundJobs, stopBackgroundJobs } from './lib/jobs';
 import { admin } from './routes/admin';
 import { agency } from './routes/agency';
 import { auth } from './routes/auth';
 import { bookingsRouter } from './routes/bookings';
-import fly4all from './routes/fly4all';
+import flights from './routes/flights';
 import { search } from './routes/search';
 
 export function createApp() {
@@ -52,7 +52,7 @@ export function createApp() {
   app.get('/api/health', async (_req, res) => {
     try {
       await Promise.race([pool!.query('SELECT 1'), new Promise((_, rej) => setTimeout(() => rej(new Error('db timeout')), 3000))]);
-      res.json({ ok: true, db: true, provider: config.flightProvider, live: LIVE, email: emailChannel() });
+      res.json({ ok: true, db: true, providers: configuredProviders().map((p) => p.name), email: emailChannel() });
     } catch {
       res.status(503).json({ ok: false, db: false });
     }
@@ -63,7 +63,8 @@ export function createApp() {
   app.use('/api/bookings', bookingsRouter);
   app.use('/api/agency', agency);
   app.use('/api/admin', admin);
-  app.use('/api/fly4all', fly4all);
+  app.use('/api/flights', flights);
+  app.use('/api/fly4all', flights); // old path, kept so an already-deployed site keeps working
   app.use('/api/airports', airportCheckRouter);
   app.use('/api', search);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found', 'NOT_FOUND')));
@@ -83,6 +84,8 @@ export function createApp() {
     const e = err as { type?: string; status?: number };
     if (e?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed request body', code: 'BAD_INPUT' });
     if (e?.type === 'entity.too.large') return res.status(413).json({ error: 'Request is too large', code: 'BAD_INPUT' });
+    // A malformed id in a URL reaches Postgres as an invalid uuid.
+    if ((err as { code?: string })?.code === '22P02') return res.status(404).json({ error: 'Not found', code: 'NOT_FOUND' });
     console.error(err);
     res.status(500).json({ error: 'Something went wrong on our side', code: 'SERVER_ERROR' });
   });
@@ -95,12 +98,12 @@ async function main() {
   const app = createApp();
 
   const server = app.listen(config.port, '0.0.0.0', () => {
-    console.log(`Rihla API listening on :${config.port} (provider ${config.flightProvider}, database ${databaseName()}, live search ${LIVE ? 'on' : 'off'}, email via ${emailChannel()})`);
+    console.log(`Rihla API listening on :${config.port} (providers ${configuredProviders().map((p) => p.name).join('+') || 'none'}, database ${databaseName()}, email via ${emailChannel()})`);
     if (config.isProd && emailChannel() === 'none') {
       console.error('[mail] WARNING: no email channel configured. Bookings will be saved but you will NOT be notified. Set SMTP_* or N8N_BOOKING_WEBHOOK_URL, and ADMIN_NOTIFY_EMAIL.');
     }
     if (config.isProd && !process.env.ADMIN_NOTIFY_EMAIL) console.error('[mail] WARNING: ADMIN_NOTIFY_EMAIL is not set.');
-    void startBackgroundJobs();
+    startBackgroundJobs();
   });
   server.keepAliveTimeout = 65_000; // longer than common proxy idle timeouts (avoids sporadic 502s)
   server.headersTimeout = 70_000;
