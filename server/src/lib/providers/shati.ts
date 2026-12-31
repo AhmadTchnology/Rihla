@@ -24,7 +24,7 @@ function fail(status: number, body: any): never {
   const meta = body?.meta && typeof body.meta === 'object' && !Array.isArray(body.meta) ? body.meta : undefined;
   if (status === 401 || status === 403) throw new HttpError(502, 'Flight provider authentication failed', 'PROVIDER_AUTH');
   if (status === 429) throw new HttpError(503, 'Flight provider is busy. Please try again shortly.', 'PROVIDER_BUSY');
-  throw new HttpError(status >= 500 ? 502 : 400, message, code, { meta, fields: status === 422 ? body?.data : undefined });
+  throw new HttpError(status >= 500 ? 502 : 400, message, code, { meta, fields: status === 422 ? body?.data : undefined, httpStatus: status });
 }
 
 async function shati<T>(path: string, init: RequestInit = {}): Promise<T> {
