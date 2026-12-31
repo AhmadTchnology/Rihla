@@ -22,6 +22,8 @@ export type OfferSnapshot = FlightOffer & { departDate: string; inbound?: Flight
 export interface ProviderInfo {
   providers: ProviderName[]; statuses: string[]; pnrs: string[]; etickets: string[]; pdfUrls: string[];
   problem: boolean; checkedAt: string;
+  /** Consecutive failed status checks, and whether checking was given up. */
+  failures?: number; lookupStopped?: boolean;
 }
 
 

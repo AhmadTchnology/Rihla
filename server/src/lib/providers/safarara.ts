@@ -19,9 +19,20 @@ const PREBOOK_BUDGET_MS = () => Number(process.env.SAFARARA_PREBOOK_BUDGET_MS ??
 const BOOK_WAIT_MS = () => Number(process.env.SAFARARA_BOOK_WAIT_MS ?? 8_000);
 const POLL_MS = () => Number(process.env.SAFARARA_POLL_MS ?? 1_500);
 
+/** After the firewall or rate limiter refuses us, stay quiet for a while: repeating only extends the block. */
+let pausedUntil = 0;
+let pauseReason: HttpError | null = null;
+function pause(ms: number, reason: HttpError): never {
+  pausedUntil = Date.now() + ms;
+  pauseReason = reason;
+  console.error(`[safarara] ${reason.message} Pausing requests for ${Math.round(ms / 1000)}s.`);
+  throw reason;
+}
+
 async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
   const key = process.env.SAFARARA_API_KEY;
   if (!key) throw new HttpError(503, 'Flight search is not configured (set SAFARARA_API_KEY)', 'PROVIDER_NOT_CONFIGURED');
+  if (Date.now() < pausedUntil && pauseReason) throw pauseReason;
   let res: Response;
   let text: string;
   try {
@@ -45,9 +56,12 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, ide
     // The spec says to switch on `code`, never on the HTTP status alone.
     const code = String(json?.code ?? json?.error?.code ?? `HTTP_${res.status}`);
     const message = String(json?.message ?? json?.error?.message ?? `SafarAra error (${res.status})`);
-    if (res.status === 401 || res.status === 403) throw new HttpError(502, 'Flight provider authentication failed', 'PROVIDER_AUTH');
-    if (res.status === 429) throw new HttpError(503, 'Flight provider is busy. Please try again shortly.', 'PROVIDER_BUSY');
-    throw new HttpError(res.status >= 500 ? 502 : 400, message, code);
+    if (res.status === 401 || res.status === 403) pause(5 * 60_000, new HttpError(502, 'Flight provider authentication failed', 'PROVIDER_AUTH'));
+    if (res.status === 429) {
+      const seconds = Number(res.headers.get('retry-after')) || 60;
+      pause(seconds * 1000, new HttpError(503, 'Flight provider is busy. Please try again shortly.', 'PROVIDER_BUSY'));
+    }
+    throw new HttpError(res.status >= 500 ? 502 : 400, message, code, { httpStatus: res.status });
   }
   if (json === null) throw new HttpError(502, 'The flight provider sent an unreadable response', 'PROVIDER_ERROR');
   // Responses are wrapped as {ok, data}; some operations are documented as {result}.

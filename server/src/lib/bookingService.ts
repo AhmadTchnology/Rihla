@@ -361,15 +361,37 @@ export async function changeStatus(reference: string, status: 'confirmed' | 'tic
 /** Shati asks for 10 minutes between Info calls; a SafarAra booking still in progress is checked every run. */
 const dueForCheck = (b: BookingRecord) => {
   const age = Date.now() - Date.parse(b.providerInfo.checkedAt ?? '1970-01-01');
+  const failures = b.providerInfo.failures ?? 0;
+  if (failures) return age >= Math.min(60, 5 * 2 ** (failures - 1)) * 60_000; // 5, 10, 20, 40, then 60 minutes
   const waiting = b.providerInfo.statuses?.some((s, i) => b.providerInfo.providers?.[i] === 'safarara' && s !== 'BOOK_SUCCESS');
   return age >= (waiting ? 50_000 : 10 * 60_000);
 };
+
+/** A provider that keeps answering "no such order" will not change its mind: stop asking after this many times. */
+const MAX_NOT_FOUND = 3;
+
+/** A failed check must be remembered too, or the same order is requested again on every run. */
+async function recordFailedCheck(b: BookingRecord, e: unknown): Promise<void> {
+  const notFound = e instanceof HttpError && (e.extra as { httpStatus?: number } | undefined)?.httpStatus === 404;
+  const failures = (b.providerInfo.failures ?? 0) + 1;
+  const lookupStopped = notFound && failures >= MAX_NOT_FOUND;
+  await bookings.setProviderInfo(b.id, {
+    providers: [], statuses: [], pnrs: [], etickets: [], pdfUrls: [], problem: false,
+    ...b.providerInfo, failures, lookupStopped, checkedAt: new Date().toISOString(),
+  });
+  if (lookupStopped) {
+    await sendAdminNotice(
+      `[Rihla] ACTION NEEDED: order not found for ${b.reference}`,
+      `<p>The provider has no record of order(s) <b>${esc(b.orderIds.join(', '))}</b> for booking <b>${b.reference}</b>. Automatic checks have stopped. Check in the provider panel whether a ticket was issued and contact the customer.</p>`,
+    );
+  }
+}
 
 /** Refresh PNR/e-ticket details, mark issued bookings as ticketed and flag orders a provider dropped. */
 export async function pollOrders(opts: { force?: boolean } = {}): Promise<number> {
   let upgraded = 0;
   for (const b of await bookings.awaitingTickets(50)) {
-    if (!opts.force && !dueForCheck(b)) continue;
+    if (b.providerInfo.lookupStopped || (!opts.force && !dueForCheck(b))) continue;
     try {
       const names = b.orderIds.map((_, i) => b.providerInfo.providers?.[i] ?? 'shati');
       const states: OrderState[] = [];
@@ -389,6 +411,7 @@ export async function pollOrders(opts: { force?: boolean } = {}): Promise<number
       }
     } catch (e) {
       console.error(`[orders] status check failed for ${b.reference}:`, e instanceof Error ? e.message : e);
+      await recordFailedCheck(b, e).catch((err) => console.error('[orders] could not record the failed check:', err));
     }
   }
   return upgraded;

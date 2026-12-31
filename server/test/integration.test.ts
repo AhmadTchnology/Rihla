@@ -23,7 +23,7 @@ const provider = {
   reserveStatus: 'booked',
 };
 // ---------- fake SafarAra (shapes from its OpenAPI file) ----------
-const saf = { waits: 0, bookKeys: [] as string[], bodies: [] as any[], status: 'BOOKING', down: false, currency: 'USD' };
+const saf = { waits: 0, bookKeys: [] as string[], bodies: [] as any[], status: 'BOOKING', down: false, currency: 'USD', lookups: [] as string[] };
 const safPolled = new Map<string, number>();
 const safRequests = new Map<string, { total: number; booked: boolean }>();
 const safInventory = (id: string, origin: string, destination: string, date: string, total: number, brand?: string) => ({
@@ -67,7 +67,9 @@ async function safHandler(req: http.IncomingMessage, res: http.ServerResponse) {
   }
   if (path.startsWith('/flights/requests/')) {
     const id = path.split('/')[3];
-    const r = safRequests.get(id)!;
+    saf.lookups.push(id);
+    const r = safRequests.get(id);
+    if (!r) return error(404, 'NOT_FOUND');
     if (path.endsWith('/book')) {
       saf.bookKeys.push(String(req.headers['idempotency-key'] ?? ''));
       r.booked = true;
@@ -612,6 +614,20 @@ describe('Rihla API (integration)', { skip: !DB }, () => {
     const r = await new Client(base).get('/api/content/home');
     assert.equal(r.json.destinations.find((d: any) => d.code === 'IST').from, 144);
     assert.ok(r.json.destinations.some((d: any) => d.code === 'DXB' && d.from === null));
+  });
+
+  test('an order the provider does not know is not requested forever', async () => {
+    const o = await safSearch(59);
+    const made = await new Client(base).post('/api/flights/book', bookBody(o.id, 120 * 2, { passengers: [passenger()] }));
+    const price = made.status === 201 ? made : await new Client(base).post('/api/flights/book', bookBody(o.id, made.json.newTotal, { passengers: [passenger()] }));
+    assert.equal(price.status, 201, price.text);
+    await pool.query("UPDATE fly4all_bookings SET shati_order_ids = '{ghost-order}' WHERE reference = $1", [price.json.ref]);
+    const hits = () => saf.lookups.filter((x) => x === 'ghost-order').length;
+    await svc.pollOrders({ force: true });
+    await svc.pollOrders(); // inside the back-off window
+    assert.equal(hits(), 1);
+    for (let i = 0; i < 5; i++) await svc.pollOrders({ force: true });
+    assert.equal(hits(), 3);
   });
 
   test('health endpoints', async () => {
